@@ -217,7 +217,9 @@ ENDPOINT_GROUPS = [
                      "doc": "true groups rows by neuron class",
                      "example": ""},
                     {"name": "exclude_dbs",
-                     "doc": "Datasets to leave out (comma-separated)",
+                     "doc": "Datasets to leave out (comma-separated). Default: hb,fafb "
+                            "(hemibrain and CATMAID FAFB); pass it empty to "
+                            "include every dataset",
                      "example": ""},
                     {"name": "include_graph",
                      "doc": "true adds a graph rendering", "example": ""},
@@ -250,7 +252,9 @@ ENDPOINT_GROUPS = [
                      "doc": "input (default) or output proportion",
                      "example": ""},
                     {"name": "exclude_dbs",
-                     "doc": "Datasets to leave out (comma-separated)",
+                     "doc": "Datasets to leave out (comma-separated). Default: hb,fafb "
+                            "(hemibrain and CATMAID FAFB); pass it empty to "
+                            "include every dataset",
                      "example": ""},
                     {"name": "instance_graph",
                      "doc": "true adds the neuron-level paths behind each "
@@ -289,7 +293,9 @@ ENDPOINT_GROUPS = [
                      "doc": "true adds a dataset column and one row per dataset",
                      "example": ""},
                     {"name": "exclude_dbs",
-                     "doc": "Datasets to leave out (comma-separated)",
+                     "doc": "Datasets to leave out (comma-separated). Default: hb,fafb "
+                            "(hemibrain and CATMAID FAFB); pass it empty to "
+                            "include every dataset",
                      "example": ""},
                     {"name": "min_confidence",
                      "doc": "Drop predictions below this confidence (0..1)",

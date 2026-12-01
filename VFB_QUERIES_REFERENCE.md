@@ -1101,6 +1101,32 @@ VFBquery-only (no XMI equivalent), for vfb-scRNAseq entities (`VFBseq_` ids).
   prepupal, pupal, pharate adult or adult stage. Within one
   Clustering the cluster rows show only the cluster's own stage.
 
+#### 31j–n. Bulk RNA-seq of driver-sorted cells ✅
+VFBquery-only, for vfb-EPseq-ontology loads. A bulk RNA-seq Sample is an instance of its
+driver's expression pattern class, is composed primarily of the cell type the driver
+labels (where the authors name one) and expresses genes at an `expression_level` (no extent):
+the authors' TPM, or counts per million from their counts where they give only counts, so
+comparable within a Dataset, not across Datasets. The Dataset's `expression_unit` (TPM or
+CPM) is shown as a Unit column next to the level.
+The Dataset carries `hasBulkRNAseq` from its file; genes, driver classes and cell types
+(with their parent cell classes) get it at release polishing (vfb-pipeline-polishing
+`finalStep.py`), as `hasScRNAseq` for scRNAseq.
+
+| Query | On | Rows |
+|---|---|---|
+| `BulkRNAseqSampleExpression` | Individual + Sample + Expression_pattern | genes, expression level (highest first), unit, function |
+| `BulkRNAseqSamplesExpressing` | Class + Gene + hasBulkRNAseq | Samples: expression level (highest first), unit, driver, cell type, tissue, stage, sex, Dataset |
+| `BulkRNAseqSamplesOfDriver` | Class + Expression_pattern + hasBulkRNAseq | Samples sorted by the driver |
+| `anatBulkRNAseqQuery` | Class + Anatomy + hasBulkRNAseq (not Expression_pattern) | Samples composed primarily of the cell type or a subclass (Owlery) |
+| `BulkRNAseqSamplesInDataset` | DataSet + hasBulkRNAseq | the Dataset's Samples |
+
+- **Python Functions**: `get_bulk_rnaseq_sample_expression()`, `get_bulk_rnaseq_samples_expressing()`,
+  `get_bulk_rnaseq_samples_of_driver()`, `get_anatomy_bulk_rnaseq()`, `get_bulk_rnaseq_samples_in_dataset()`
+- **Schema Functions**: `<Query>_to_schema()`
+- **Tests**: `src/test/test_bulk_rnaseq.py`
+- **Note**: bulk RNA-seq Samples (`VFBseq_`) have no bulk-indexed term info;
+  `term_info_fallback` builds it on first request, as for scRNAseq Samples.
+
 #### 32. **expressionCluster** ✅
 - **ID**: `expressionCluster` / `expression_cluster_query_compound`
 - **Name**: "expression_cluster"

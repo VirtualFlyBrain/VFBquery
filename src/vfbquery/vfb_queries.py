@@ -1444,6 +1444,10 @@ def term_info_parse_object(results, short_form):
         if termInfo["SuperTypes"] and contains_all_tags(termInfo["SuperTypes"], ["Individual", "Clustering"]):
             scrnaseq_queries = [ClustersInClustering_to_schema, SamplesInClustering_to_schema,
                                 AssaysInClustering_to_schema]
+        elif termInfo["SuperTypes"] and contains_all_tags(termInfo["SuperTypes"],
+                                                          ["Individual", "Sample", "Expression_pattern"]):
+            # a bulk RNA-seq Sample (an instance of its driver's expression pattern class)
+            scrnaseq_queries = [BulkRNAseqSampleExpression_to_schema]
         elif termInfo["SuperTypes"] and contains_all_tags(termInfo["SuperTypes"], ["Individual", "Sample"]) \
                 and vfbTerm.term.core.short_form.startswith("VFBseq_"):
             scrnaseq_queries = [ClusteringsWithSample_to_schema]
@@ -1454,6 +1458,18 @@ def term_info_parse_object(results, short_form):
         if termInfo["SuperTypes"] and contains_all_tags(termInfo["SuperTypes"], ["hasScRNAseqSample"]):
             scrnaseq_queries = scrnaseq_queries + [ScRNAseqSamplesFrom_to_schema,
                                                    ScRNAseqClustersFrom_to_schema]
+        # Bulk RNA-seq: a Dataset's Samples; Samples expressing a gene, sorted by a
+        # driver, or composed primarily of a cell type (not offered on driver
+        # classes, which are Anatomy too).
+        if termInfo["SuperTypes"] and "hasBulkRNAseq" in termInfo["SuperTypes"]:
+            if contains_all_tags(termInfo["SuperTypes"], ["DataSet"]):
+                scrnaseq_queries = scrnaseq_queries + [BulkRNAseqSamplesInDataset_to_schema]
+            elif contains_all_tags(termInfo["SuperTypes"], ["Class", "Gene"]):
+                scrnaseq_queries = scrnaseq_queries + [BulkRNAseqSamplesExpressing_to_schema]
+            elif contains_all_tags(termInfo["SuperTypes"], ["Class", "Expression_pattern"]):
+                scrnaseq_queries = scrnaseq_queries + [BulkRNAseqSamplesOfDriver_to_schema]
+            elif contains_all_tags(termInfo["SuperTypes"], ["Class", "Anatomy"]):
+                scrnaseq_queries = scrnaseq_queries + [anatBulkRNAseqQuery_to_schema]
         for to_schema in scrnaseq_queries:
             queries.append(to_schema(termInfo["Name"], {"short_form": vfbTerm.term.core.short_form}))
         
@@ -1632,7 +1648,11 @@ def term_info_parse_object(results, short_form):
             "Expression_pattern", "Muscle",
         )
         instance_super_types = termInfo["SuperTypes"] or []
-        if termInfo["IsIndividual"] and any(t in instance_super_types for t in inherit_instance_types):
+        # Bulk RNA-seq Samples are instances of their driver's expression pattern
+        # class (so carry Expression_pattern / Split) but are not images of it: the
+        # driver's queries would describe the driver, not the sequenced cells.
+        if termInfo["IsIndividual"] and "Sample" not in instance_super_types and \
+                any(t in instance_super_types for t in inherit_instance_types):
             # Choose the parent class(es) that best represent the instance's
             # inherited type. Exclude the generic preferred_root (e.g.
             # 'anatomical entity'): it is a direct parent of many instances but
@@ -2678,6 +2698,62 @@ def AssaysInDataset_to_schema(name, take_default):
     return _scrnaseq_entity_query("AssaysInDataset", f"Assays in {name}",
                                   "get_assays_in_dataset", _SCRNASEQ_DATASET_TAKES,
                                   take_default, _ASSAY_PREVIEW)
+
+
+# Bulk RNA-seq of driver-sorted cells (vfb-EPseq-ontology). A Sample is an
+# instance of its driver's expression pattern class, is composed primarily of
+# the cell type the driver labels (where the authors name one) and expresses
+# genes at a level (no extent). The Dataset carries hasBulkRNAseq from its file;
+# the genes, driver classes and cell types get it at release polishing, as
+# hasScRNAseq does for scRNAseq.
+_BULK_SAMPLE_TAKES = {"$and": ["Individual", "Sample", "Expression_pattern"]}
+_BULK_SAMPLE_PREVIEW = ["id", "name", "driver", "cell_type", "stage", "dataset"]
+_BULK_SAMPLE_LEVEL_PREVIEW = ["id", "name", "expression_level", "unit", "driver", "cell_type", "dataset"]
+
+
+def BulkRNAseqSampleExpression_to_schema(name, take_default):
+    """Schema for BulkRNAseqSampleExpression: the genes a bulk RNA-seq Sample expresses."""
+    return _scrnaseq_entity_query("BulkRNAseqSampleExpression", f"Genes expressed in {name}",
+                                  "get_bulk_rnaseq_sample_expression", _BULK_SAMPLE_TAKES,
+                                  take_default, ["id", "name", "expression_level", "unit", "function"])
+
+
+def BulkRNAseqSamplesExpressing_to_schema(name, take_default):
+    """Schema for BulkRNAseqSamplesExpressing: bulk RNA-seq Samples expressing a gene."""
+    return _scrnaseq_entity_query("BulkRNAseqSamplesExpressing",
+                                  f"Bulk RNA-seq samples expressing {name}",
+                                  "get_bulk_rnaseq_samples_expressing",
+                                  {"$and": ["Class", "Gene", "hasBulkRNAseq"]},
+                                  take_default, _BULK_SAMPLE_LEVEL_PREVIEW)
+
+
+def BulkRNAseqSamplesOfDriver_to_schema(name, take_default):
+    """Schema for BulkRNAseqSamplesOfDriver: bulk RNA-seq Samples of cells sorted
+    by a driver (instances of its expression pattern class)."""
+    return _scrnaseq_entity_query("BulkRNAseqSamplesOfDriver",
+                                  f"Bulk RNA-seq samples of {name}",
+                                  "get_bulk_rnaseq_samples_of_driver",
+                                  {"$and": ["Class", "Expression_pattern", "hasBulkRNAseq"]},
+                                  take_default, _BULK_SAMPLE_PREVIEW)
+
+
+def anatBulkRNAseqQuery_to_schema(name, take_default):
+    """Schema for anatBulkRNAseqQuery: bulk RNA-seq Samples composed primarily of
+    a cell type or its subclasses. Driver classes are Anatomy too, but get
+    BulkRNAseqSamplesOfDriver instead."""
+    return _scrnaseq_entity_query("anatBulkRNAseqQuery",
+                                  f"Bulk RNA-seq samples of {name}",
+                                  "get_anatomy_bulk_rnaseq",
+                                  {"$and": ["Class", "Anatomy", "hasBulkRNAseq"]},
+                                  take_default, _BULK_SAMPLE_PREVIEW)
+
+
+def BulkRNAseqSamplesInDataset_to_schema(name, take_default):
+    """Schema for BulkRNAseqSamplesInDataset: a bulk RNA-seq Dataset's Samples."""
+    return _scrnaseq_entity_query("BulkRNAseqSamplesInDataset", f"Samples in {name}",
+                                  "get_bulk_rnaseq_samples_in_dataset",
+                                  {"$and": ["DataSet", "hasBulkRNAseq"]},
+                                  take_default, _BULK_SAMPLE_PREVIEW)
 
 
 def SimilarMorphologyToPartOf_to_schema(name, take_default):
@@ -6202,6 +6278,17 @@ def _owlery_query_to_results(owl_query_string: str, short_form: str, return_data
             }
 
 
+def _subclass_closure(short_form: str) -> list:
+    """``short_form`` and its subclasses (Owlery, so defined classes are
+    included); just ``short_form`` if Owlery fails."""
+    try:
+        owl_query = f"<{_short_form_to_iri(short_form)}>"
+        subclass_ids = vc.vfb.oc.get_subclasses(query=owl_query, query_by_label=False)
+        return list({short_form, *(subclass_ids or [])})
+    except Exception:
+        return [short_form]
+
+
 def get_anatomy_scrnaseq(anatomy_short_form: str, return_dataframe=True, limit: int = -1):
     """
     Retrieve single cell RNA-seq data (clusters and datasets) for the specified anatomical region.
@@ -6231,12 +6318,7 @@ def get_anatomy_scrnaseq(anatomy_short_form: str, return_dataframe=True, limit: 
     # v1.12.8). v1.13.5 used a Cypher SUBCLASSOF*0.. walk; that misses
     # defined-class / equivalence inferences. Owlery is the right tool
     # and matches the legacy XMI's first-step Owlery walk.
-    try:
-        owl_query = f"<{_short_form_to_iri(anatomy_short_form)}>"
-        subclass_ids = vc.vfb.oc.get_subclasses(query=owl_query, query_by_label=False)
-        anat_short_forms = list({anatomy_short_form, *(subclass_ids or [])})
-    except Exception:
-        anat_short_forms = [anatomy_short_form]
+    anat_short_forms = _subclass_closure(anatomy_short_form)
 
     count_query = f"""
         MATCH (sub:Class)
@@ -6936,8 +7018,10 @@ _ASSAY_ROWS = (f"""
 })
 
 
-def _scrnaseq_rows(match: str, rows: tuple, return_dataframe: bool, limit: int):
-    """Run ``match`` (which binds the row node ``n``) with one of the row shapes.
+def _scrnaseq_rows(match: str, rows: tuple, return_dataframe: bool, limit: int,
+                   carry: str = ""):
+    """Run ``match`` (which binds the row node ``n``, and any ``carry`` variables,
+    e.g. a per-row expression level) with one of the row shapes.
 
     Count and rows come from the same MATCH so they cannot disagree.
     """
@@ -6946,7 +7030,8 @@ def _scrnaseq_rows(match: str, rows: tuple, return_dataframe: bool, limit: int):
         f"{match} RETURN count(DISTINCT n) AS total_count"]))
     total_count = count_rows[0]["total_count"] if count_rows else 0
 
-    query = f"{match} WITH DISTINCT n {returns}"
+    keep = f", {carry}" if carry else ""
+    query = f"{match} WITH DISTINCT n{keep} {returns}"
     if limit != -1:
         query += f" LIMIT {int(limit)}"
     df = pd.DataFrame.from_records(get_dict_cursor()(vc.nc.commit_list([query])))
@@ -7112,6 +7197,155 @@ def get_assays_in_dataset(dataset_short_form: str, return_dataframe=True, limit:
              f"-[:input_of*0..1]->(used:Individual:Assay) "
              f"WITH own + collect(DISTINCT used) AS ns UNWIND ns AS n")
     return _scrnaseq_rows(match, _ASSAY_ROWS, return_dataframe, limit)
+
+
+# ----- Bulk RNA-seq of driver-sorted cells (vfb-EPseq-ontology) -----
+# A Sample is an instance of its driver's expression pattern class, is composed
+# primarily of the cell type the driver labels (where the authors name one),
+# overlaps the dissected tissue, has a stage and (unless of mixed sexes) a sex, and
+# expresses genes at an `expression_level` (no extent: bulk RNA-seq): the authors' TPM,
+# or counts per million from their counts where they give only counts. The Dataset
+# records which (`expression_unit`: TPM or CPM). Comparable within a Dataset, not
+# across Datasets.
+
+#: A Sample's expression level for a gene, from its `expresses` edge ``e``.
+_LEVEL = "toFloat(([] + e.expression_level)[0])"
+
+
+#: The expression unit of the Sample's Dataset(s) ``dataset`` (TPM or CPM).
+_BULK_UNIT = "\n           head([x IN dataset WHERE x.expression_unit IS NOT NULL | x.expression_unit]) AS unit,"
+
+
+def _bulk_sample_rows(level: bool):
+    """Bulk RNA-seq Sample row shape; ``level`` adds the expression level (carried in as
+    ``expression_level``) and orders by it. The Sample's edges are matched by type
+    as well as short form: an untyped match also expands its thousands of
+    `expresses` edges."""
+    carry = ", expression_level" if level else ""
+    returns = f"""
+    OPTIONAL MATCH (n)-[:INSTANCEOF]->(d:Class:Expression_pattern)
+    WITH n{carry}, collect(DISTINCT d) AS driver
+    OPTIONAL MATCH (n)-[r:composed_primarily_of|overlaps|existence_overlaps|`existence overlaps`|part_of]->(o:Class)
+    WHERE r.short_form IN ['RO_0002473', 'RO_0002131', 'RO_0002490', 'BFO_0000050']
+    WITH n{carry}, driver,
+         collect(DISTINCT CASE WHEN r.short_form = 'RO_0002473' THEN o END) AS cell_type,
+         collect(DISTINCT CASE WHEN r.short_form = 'RO_0002131' THEN o END) AS tissue,
+         collect(DISTINCT CASE WHEN r.short_form = 'RO_0002490' THEN o END) AS stage,
+         collect(DISTINCT CASE WHEN r.short_form = 'BFO_0000050' THEN o END) AS sex
+    OPTIONAL MATCH (n)-[:has_source]->(ds:DataSet)
+    WITH n{carry}, driver, cell_type, tissue, stage, sex, collect(DISTINCT ds) AS dataset
+    RETURN n.short_form AS id, {_MD_LINK.format(v='n')} AS name{carry},{_BULK_UNIT if level else ""}
+           {_MD_LINKS.format(v='driver')} AS driver,
+           {_MD_LINKS.format(v='cell_type')} AS cell_type,
+           {_MD_LINKS.format(v='tissue')} AS tissue,
+           {_MD_LINKS.format(v='stage')} AS stage,
+           {_MD_LINKS.format(v='sex')} AS sex,
+           {_MD_LINKS.format(v='dataset')} AS dataset, {_TAGS}
+    ORDER BY {"expression_level DESC, " if level else ""}n.label"""
+    columns = [("name", "Sample", "markdown")]
+    if level:
+        columns += [("expression_level", "Expression level", "numeric"), ("unit", "Unit", "text")]
+    columns += [("driver", "Driver", "markdown"), ("cell_type", "Cell type", "markdown"),
+                ("tissue", "Tissue", "markdown"), ("stage", "Stage", "markdown"),
+                ("sex", "Sex", "markdown"), ("dataset", "Dataset", "markdown"),
+                ("tags", "Tags", "tags")]
+    headers = {"id": {"title": "ID", "type": "selection_id", "order": -1}}
+    headers.update({key: {"title": title, "type": kind, "order": i}
+                    for i, (key, title, kind) in enumerate(columns)})
+    return returns, headers
+
+
+_BULK_SAMPLE_ROWS = _bulk_sample_rows(level=False)
+_BULK_SAMPLE_LEVEL_ROWS = _bulk_sample_rows(level=True)
+
+_BULK_GENE_ROWS = (f"""
+    RETURN n.short_form AS id, {_MD_LINK.format(v='n')} AS name, expression_level, unit,
+           apoc.text.join(apoc.coll.sort([l IN labels(n) WHERE NOT l IN
+               ['Entity', 'Class', 'Individual', 'Gene', 'Feature'] AND NOT l STARTS WITH 'has']),
+               '; ') AS function, {_TAGS}
+    ORDER BY expression_level DESC, n.label""", {
+    "id": {"title": "ID", "type": "selection_id", "order": -1},
+    "name": {"title": "Gene", "type": "markdown", "order": 0},
+    "expression_level": {"title": "Expression level", "type": "numeric", "order": 1},
+    "unit": {"title": "Unit", "type": "text", "order": 2},
+    "function": {"title": "Function", "type": "text", "order": 3},
+    "tags": {"title": "Tags", "type": "tags", "order": 4},
+})
+
+
+def get_bulk_rnaseq_sample_expression(sample_short_form: str, return_dataframe=True, limit: int = -1):
+    """
+    Genes a bulk RNA-seq Sample (driver-sorted cells) expresses, with their expression
+    level, highest first, and its unit (the Dataset's: TPM, or counts per million where
+    the authors give counts).
+
+    :param sample_short_form: Sample short form (e.g. 'VFBseq_00003524')
+    :param return_dataframe: return a pandas DataFrame if True, otherwise a formatted dict
+    :param limit: maximum number of rows (-1 for all)
+    """
+    match = (f"MATCH (s:Individual:Sample {{short_form: {_cypher_str(sample_short_form)}}}) "
+             f"OPTIONAL MATCH (s)-[:has_source]->(ds:DataSet) "
+             f"WITH s, head(collect(ds.expression_unit)) AS unit "
+             f"MATCH (s)-[e:expresses]->(n:Gene:Class) WITH n, {_LEVEL} AS expression_level, unit")
+    return _scrnaseq_rows(match, _BULK_GENE_ROWS, return_dataframe, limit,
+                          carry="expression_level, unit")
+
+
+def get_bulk_rnaseq_samples_expressing(gene_short_form: str, return_dataframe=True, limit: int = -1):
+    """
+    Bulk RNA-seq Samples (driver-sorted cells) expressing a gene, with the
+    expression level (highest first) and its unit (the Dataset's: TPM or CPM), driver,
+    cell type, tissue, stage, sex and Dataset.
+
+    :param gene_short_form: gene short form (e.g. 'FBgn0000490')
+    :param return_dataframe: return a pandas DataFrame if True, otherwise a formatted dict
+    :param limit: maximum number of rows (-1 for all)
+    """
+    match = (f"MATCH (n:Individual:Sample)-[e:expresses]->"
+             f"(:Gene:Class {{short_form: {_cypher_str(gene_short_form)}}}) "
+             f"WITH n, {_LEVEL} AS expression_level")
+    return _scrnaseq_rows(match, _BULK_SAMPLE_LEVEL_ROWS, return_dataframe, limit,
+                          carry="expression_level")
+
+
+def get_bulk_rnaseq_samples_of_driver(driver_short_form: str, return_dataframe=True, limit: int = -1):
+    """
+    Bulk RNA-seq Samples of cells sorted by a driver: instances of its expression
+    pattern class.
+
+    :param driver_short_form: expression pattern class short form (e.g. 'VFBexp_FBtp0125032FBtp0133108')
+    :param return_dataframe: return a pandas DataFrame if True, otherwise a formatted dict
+    :param limit: maximum number of rows (-1 for all)
+    """
+    match = (f"MATCH (n:Individual:Sample)-[:INSTANCEOF]->"
+             f"(:Class:Expression_pattern {{short_form: {_cypher_str(driver_short_form)}}})")
+    return _scrnaseq_rows(match, _BULK_SAMPLE_ROWS, return_dataframe, limit)
+
+
+def get_anatomy_bulk_rnaseq(anatomy_short_form: str, return_dataframe=True, limit: int = -1):
+    """
+    Bulk RNA-seq Samples composed primarily of a cell type or any of its
+    subclasses (Owlery), as `get_anatomy_scrnaseq` for Clusters.
+
+    :param anatomy_short_form: FBbt short form (e.g. 'FBbt_00100249')
+    :param return_dataframe: return a pandas DataFrame if True, otherwise a formatted dict
+    :param limit: maximum number of rows (-1 for all)
+    """
+    match = (f"MATCH (sub:Class) WHERE sub.short_form IN {_subclass_closure(anatomy_short_form)!r} "
+             f"MATCH (sub)<-[:composed_primarily_of]-(n:Individual:Sample)")
+    return _scrnaseq_rows(match, _BULK_SAMPLE_ROWS, return_dataframe, limit)
+
+
+def get_bulk_rnaseq_samples_in_dataset(dataset_short_form: str, return_dataframe=True, limit: int = -1):
+    """
+    A bulk RNA-seq Dataset's Samples, with driver, cell type, tissue and stage.
+
+    :param dataset_short_form: Dataset short form (e.g. 'VFBseq_00003522')
+    :param return_dataframe: return a pandas DataFrame if True, otherwise a formatted dict
+    :param limit: maximum number of rows (-1 for all)
+    """
+    match = f"MATCH (n:Individual:Sample)-[:has_source]->{_dataset(dataset_short_form)}"
+    return _scrnaseq_rows(match, _BULK_SAMPLE_ROWS, return_dataframe, limit)
 
 
 # ===== NBLAST Similarity Queries =====

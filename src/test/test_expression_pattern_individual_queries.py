@@ -293,5 +293,33 @@ class TestSplitIndividualQueries(unittest.TestCase):
         self.assertTrue(str(ind_menu["AnatomyExpressedIn"]).startswith("VFBexp"))
 
 
+class TestBulkRNAseqSampleInheritsNothing(unittest.TestCase):
+    """A bulk RNA-seq (EPseq) Sample is an instance of its driver's expression
+    pattern class, so carries Expression_pattern / Split, but is not an image of
+    it: it inherits none of the driver class's queries. Built from the split image
+    fixture with Sample added to its types, so the only difference is the label."""
+
+    SPLIT_FIXTURE = "split_individual_VFB_00070031"
+
+    def _parse(self, extra_types):
+        path = os.path.join(os.path.dirname(__file__),
+                            "fixtures", "term_info", self.SPLIT_FIXTURE + ".json")
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        doc["term"]["core"]["types"] = doc["term"]["core"]["types"] + extra_types
+        sf = doc["term"]["core"]["short_form"]
+        return sf, term_info_parse_object(_FixtureResults([{"term_info": [json.dumps(doc)]}]), sf)
+
+    def test_image_inherits_but_sample_does_not(self):
+        sf, image = self._parse([])
+        self.assertIn("AnatomyExpressedIn", _menu(image))   # the image does inherit
+        sf, sample = self._parse(["Sample"])
+        menu = _menu(sample)
+        self.assertTrue(menu, "the Sample should still have its own queries")
+        self.assertIn("BulkRNAseqSampleExpression", menu)
+        inherited = {q: a for q, a in menu.items() if a != sf and q != "FindStocks"}
+        self.assertEqual(inherited, {})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

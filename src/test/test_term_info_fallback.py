@@ -70,7 +70,9 @@ def test_exclusions_are_scoped_to_the_anatomical_branch():
     ("VFBseq_00001613", ["Entity", "Individual", "Adult", "Clustering"], True),
     ("VFBseq_00000730", ["Entity", "Individual", "Adult", "Sample"], True),
     ("VFBseq_00000731", ["Entity", "Individual", "Assay"], True),
-    # EPseq samples carry Sample too, but stay excluded.
+    # bulk RNA-seq (EPseq) Samples: VFBseq_ ones are built here; the old
+    # load's SAMN ones stay excluded.
+    ("VFBseq_00003524", ["Entity", "Individual", "Adult", "Anatomy", "Expression_pattern", "Sample"], True),
     ("SAMN09617589", ["Entity", "Individual", "Adult", "Sample"], False),
     # Other VFBseq Individuals take their own branches.
     ("VFBseq_00001616", ["Entity", "Individual", "Cluster"], False),

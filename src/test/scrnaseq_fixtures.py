@@ -117,3 +117,54 @@ def dataset_with_cluster_stage(preferred):
         preferred,
         match + "AND ds.short_form = $id RETURN ds.short_form AS id LIMIT 1",
         match + "RETURN DISTINCT ds.short_form AS id ORDER BY id LIMIT 1")
+
+
+# Bulk RNA-seq of driver-sorted cells (vfb-EPseq-ontology): Samples that are
+# instances of an expression pattern class. The old load (SAMN Sample ids) is
+# replaced by VFBseq_ ones; the pickers find whichever is loaded.
+_BULK_SAMPLE = "(s:Individual:Sample)-[:INSTANCEOF]->(d:Class:Expression_pattern)"
+
+
+def bulk_sample_with_expression(preferred):
+    """A bulk RNA-seq Sample that expresses genes."""
+    match = f"MATCH {_BULK_SAMPLE} WHERE (s)-[:expresses]->(:Gene) "
+    return _pick(
+        preferred,
+        match + "AND s.short_form = $id RETURN s.short_form AS id LIMIT 1",
+        match + "RETURN s.short_form AS id ORDER BY id LIMIT 1")
+
+
+def gene_with_bulk_samples(preferred):
+    """A gene that bulk RNA-seq Samples express."""
+    match = f"MATCH {_BULK_SAMPLE} MATCH (s)-[:expresses]->(g:Gene:Class) "
+    return _pick(
+        preferred,
+        match + "WHERE g.short_form = $id RETURN g.short_form AS id LIMIT 1",
+        match + "RETURN g.short_form AS id LIMIT 1")
+
+
+def driver_with_bulk_samples(preferred):
+    """A driver (expression pattern class) with bulk RNA-seq Samples."""
+    match = f"MATCH {_BULK_SAMPLE} "
+    return _pick(
+        preferred,
+        match + "WHERE d.short_form = $id RETURN d.short_form AS id LIMIT 1",
+        match + "RETURN d.short_form AS id ORDER BY id LIMIT 1")
+
+
+def dataset_with_bulk_samples(preferred):
+    """A Dataset of bulk RNA-seq Samples."""
+    match = f"MATCH {_BULK_SAMPLE} MATCH (s)-[:has_source]->(ds:DataSet) "
+    return _pick(
+        preferred,
+        match + "WHERE ds.short_form = $id RETURN ds.short_form AS id LIMIT 1",
+        match + "RETURN ds.short_form AS id ORDER BY id LIMIT 1")
+
+
+def anatomy_with_bulk_samples(preferred):
+    """A cell type that bulk RNA-seq Samples are composed primarily of."""
+    match = f"MATCH {_BULK_SAMPLE} MATCH (s)-[:composed_primarily_of]->(a:Class:Anatomy) "
+    return _pick(
+        preferred,
+        match + "WHERE a.short_form = $id RETURN a.short_form AS id LIMIT 1",
+        match + "RETURN a.short_form AS id ORDER BY id LIMIT 1")

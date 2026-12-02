@@ -325,13 +325,14 @@ SCRNASEQ_ENTITY_LABELS = frozenset({"Sample", "Assay", "Clustering"})
 
 
 def scrnaseq_entity_route(short_form, labels):
-    """True for a vfb-scRNAseq Sample, Assay or Clustering.
+    """True for a vfb-scRNAseq Sample, Assay or Clustering, or a bulk RNA-seq
+    (vfb-EPseq-ontology) Sample.
 
     No bulk indexer writes term info for these (the anatomical one excludes
     ``VFBseq_``), so this is the only place they get any: built on first
     request with the Cluster query, then indexed like any other miss.
-    Prefix-scoped because EPseq samples (``SAMN``) also carry ``Sample`` and
-    stay excluded.
+    Prefix-scoped: the bulk RNA-seq Samples of the old load (``SAMN`` ids,
+    replaced by ``VFBseq_`` ones) stay excluded.
     """
     return (short_form.startswith("VFBseq_")
             and "Individual" in set(labels or ())

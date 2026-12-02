@@ -679,6 +679,11 @@ QUERY_TYPE_MAP = {
     "AssaysInDataset":               "get_assays_in_dataset",
     "ScRNAseqSamplesFrom":           "get_scrnaseq_samples_from",
     "ScRNAseqClustersFrom":          "get_scrnaseq_clusters_from",
+    "BulkRNAseqSampleExpression":    "get_bulk_rnaseq_sample_expression",
+    "BulkRNAseqSamplesExpressing":   "get_bulk_rnaseq_samples_expressing",
+    "BulkRNAseqSamplesOfDriver":     "get_bulk_rnaseq_samples_of_driver",
+    "anatBulkRNAseqQuery":           "get_anatomy_bulk_rnaseq",
+    "BulkRNAseqSamplesInDataset":    "get_bulk_rnaseq_samples_in_dataset",
 
     # Templates / datasets
     "PaintedDomains":                "get_painted_domains",

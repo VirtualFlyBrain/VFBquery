@@ -767,7 +767,7 @@ def _real_licenses(licenses):
 #: "requirement failed: Encountered <iri>"). They are therefore never offered on
 #: a deprecated term. Queries answered from Neo4j/Solr (connectivity, datasets,
 #: scRNAseq, NBLAST, stocks) are unaffected. Keep in step with the functions
-#: that call ``_owlery_query_to_results`` / ``vc.vfb.oc.get_*``.
+#: that call ``_owlery_query_to_results`` / ``_subclass_closure`` / ``vc.vfb.oc.get_*``.
 OWLERY_BACKED_FUNCTIONS = frozenset({
     "get_instances", "get_parts_of", "get_components_of", "get_subclasses_of",
     "get_neurons_with_part_in", "get_neurons_capable_of",
@@ -776,7 +776,7 @@ OWLERY_BACKED_FUNCTIONS = frozenset({
     "get_neuron_classes_fasciculating_here", "get_tracts_nerves_innervating_here",
     "get_lineage_clones_in", "get_images_neurons", "get_images_that_develop_from",
     "get_transgene_expression_here", "get_expression_pattern_fragments",
-    "get_anatomy_scrnaseq",
+    "get_anatomy_scrnaseq", "get_anatomy_bulk_rnaseq",
 })
 
 

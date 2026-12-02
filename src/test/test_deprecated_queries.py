@@ -48,7 +48,7 @@ class TestDeprecatedTermQueries(unittest.TestCase):
         callers = set()
         for chunk in re.split(r"\n(?=def )", src):
             m = re.match(r"def (get_\w+)\(", chunk)
-            if m and re.search(r"oc\.get_subclasses|oc\.get_instances|_owlery_query_to_results\(|_owlery_ids_cached\(", chunk):
+            if m and re.search(r"oc\.get_subclasses|oc\.get_instances|_owlery_query_to_results\(|_owlery_ids_cached\(|_subclass_closure\(", chunk):
                 callers.add(m.group(1))
         callers -= {"get_dict_cursor"}
         self.assertEqual(callers, set(self.owlery))

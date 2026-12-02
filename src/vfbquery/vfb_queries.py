@@ -7213,7 +7213,7 @@ _LEVEL = "toFloat(([] + e.expression_level)[0])"
 
 
 #: The expression unit of the Sample's Dataset(s) ``dataset`` (TPM or CPM).
-_BULK_UNIT = "\n           head([x IN dataset WHERE x.expression_unit IS NOT NULL | x.expression_unit]) AS unit,"
+_BULK_UNIT = "\n           head([x IN dataset WHERE x.expression_unit IS NOT NULL | head([] + x.expression_unit)]) AS unit,"
 
 
 def _bulk_sample_rows(level: bool):
@@ -7285,7 +7285,7 @@ def get_bulk_rnaseq_sample_expression(sample_short_form: str, return_dataframe=T
     """
     match = (f"MATCH (s:Individual:Sample {{short_form: {_cypher_str(sample_short_form)}}}) "
              f"OPTIONAL MATCH (s)-[:has_source]->(ds:DataSet) "
-             f"WITH s, head(collect(ds.expression_unit)) AS unit "
+             f"WITH s, head(collect(head([] + ds.expression_unit))) AS unit "
              f"MATCH (s)-[e:expresses]->(n:Gene:Class) WITH n, {_LEVEL} AS expression_level, unit")
     return _scrnaseq_rows(match, _BULK_GENE_ROWS, return_dataframe, limit,
                           carry="expression_level, unit")

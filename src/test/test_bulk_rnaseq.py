@@ -70,10 +70,12 @@ class BulkRNAseqQueriesTest(unittest.TestCase):
         levels = [r["expression_level"] for r in genes["rows"]]
         self.assertEqual(levels, sorted(levels, reverse=True))
         self.assertTrue(levels[0] > 0)
+        self.assertTrue(all(r["unit"] in ("TPM", "CPM") for r in genes["rows"]))
         samples = vfb.get_bulk_rnaseq_samples_expressing(
             self.cases["get_bulk_rnaseq_samples_expressing"][0], return_dataframe=False)
         self.assertTrue(all(r["driver"].startswith("[") for r in samples["rows"]))
         self.assertTrue(all(r["dataset"].startswith("[") for r in samples["rows"]))
+        self.assertTrue(all(r["unit"] in ("TPM", "CPM") for r in samples["rows"]))
 
     def test_cell_type_includes_subclasses(self):
         """The cell type's own Samples are found from a superclass too."""

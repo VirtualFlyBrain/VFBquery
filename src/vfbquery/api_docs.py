@@ -217,7 +217,7 @@ ENDPOINT_GROUPS = [
                      "doc": "true groups rows by neuron class",
                      "example": ""},
                     {"name": "exclude_dbs",
-                     "doc": "Datasets to leave out (comma-separated). Default: hb,fafb "
+                     "doc": "Datasets to leave out (comma-separated). Default: neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb "
                             "(hemibrain and CATMAID FAFB); pass it empty to "
                             "include every dataset",
                      "example": ""},
@@ -252,7 +252,7 @@ ENDPOINT_GROUPS = [
                      "doc": "input (default) or output proportion",
                      "example": ""},
                     {"name": "exclude_dbs",
-                     "doc": "Datasets to leave out (comma-separated). Default: hb,fafb "
+                     "doc": "Datasets to leave out (comma-separated). Default: neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb "
                             "(hemibrain and CATMAID FAFB); pass it empty to "
                             "include every dataset",
                      "example": ""},
@@ -293,7 +293,7 @@ ENDPOINT_GROUPS = [
                      "doc": "true adds a dataset column and one row per dataset",
                      "example": ""},
                     {"name": "exclude_dbs",
-                     "doc": "Datasets to leave out (comma-separated). Default: hb,fafb "
+                     "doc": "Datasets to leave out (comma-separated). Default: neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb "
                             "(hemibrain and CATMAID FAFB); pass it empty to "
                             "include every dataset",
                      "example": ""},

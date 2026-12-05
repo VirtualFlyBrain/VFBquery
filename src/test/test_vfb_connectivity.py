@@ -306,7 +306,7 @@ class TestQueryConnectivityExcludeDbsDefault:
             exclude_dbs=[],
             group_by_class=True,
         )
-        assert DEFAULT_EXCLUDE_DBS == ["hb", "fafb"]
+        assert DEFAULT_EXCLUDE_DBS == ["neuprint_JRC_Hemibrain_1point2point1", "catmaid_fafb"]
         # Subset, not strict subset. Excluding a dataset can only ever remove
         # rows, and that is the contract worth asserting. Demanding a strict
         # decrease additionally requires hemibrain or FAFB to hold rows for

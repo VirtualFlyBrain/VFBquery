@@ -116,7 +116,7 @@ GET /query_connectivity?upstream_type=DA1 lPN&downstream_type=Kenyon cell
 | `upstream_type`, `downstream_type` | Neuron type labels, synonyms or FBbt ids. **At least one is required**; giving one asks "everything downstream of / upstream of this". |
 | `weight` | Minimum synapse count for a connection to be reported. Default 5. |
 | `group_by_class` | `true` aggregates by class, rolled up over the subclass hierarchy: a connection counts toward **every** (upstream level, downstream level) pair up to the queried type(s), so a row appears for the queried type itself *and* for each subclass that has data — with `pairwise_connections`, `total_weight`, `average_weight` and `percent_connected`. A single connection therefore contributes to several rows, so the per-row figures do not sum to the raw connection count. This matches `vfb_connect`'s `get_connected_neurons_by_type`. Default is one row per neuron pair. |
-| `exclude_dbs` | Comma-separated datasets to leave out. Defaults to `hb,fafb` — see below. Pass `exclude_dbs=` (empty) for every dataset. A symbol (`mc`), a short_form (`male_cns_v0_9`), a label (`male-cns`) or the whole label all name the same dataset; an unrecognised one is a **400** with suggestions. |
+| `exclude_dbs` | Comma-separated datasets to leave out. Defaults to `neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb` (hemibrain and the CATMAID FAFB tracing) — see below. Pass `exclude_dbs=` (empty) for every dataset. A symbol (`mc`), a short_form (`male_cns_v0_9`), a label (`male-cns`) or the whole label all name the same dataset; an unrecognised one is a **400** with suggestions. |
 | `include_graph` | Attach a graph structure alongside the table. |
 | `force_refresh` | Bypass the cache. |
 
@@ -179,25 +179,31 @@ The result is cached either way, so only the first caller waits — which is why
 timeout defaults to 180s rather than 60s. A workshop room asking the same broad question at the same
 second coalesces onto one query rather than 80.
 
-### Why `hb` and `fafb` are excluded by default
+### Why the hemibrain and the CATMAID FAFB tracing are excluded by default
 
 Both are good data. The reason is **double-counting**, and it is about the shape of the answer
 rather than the quality of the source:
 
-`fafb` (VFB CATMAID Adult Brain) and `fw` (FlyWire v783) are two reconstructions of *the same EM
+`catmaid_fafb` (VFB CATMAID Adult Brain) and `flywire783` (FlyWire v783) are two reconstructions of *the same EM
 volume*. A neuron traced in both appears twice, so a connection found in both is counted twice, and
 "how many partners does this cell have" silently doubles for the cells that happen to have been
 traced in both. FlyWire is the proofread whole-brain segmentation of that volume, so it is the one
 kept.
 
-`hb` (hemibrain v1.2.1) is a partial volume — one hemisphere of one female brain — largely
+`neuprint_JRC_Hemibrain_1point2point1` (hemibrain v1.2.1) is a partial volume — one hemisphere of one female brain — largely
 superseded for whole-brain questions by `fw` and `mc` (male CNS v0.9). Its cells overlap heavily in
 *type* with those two without being the *same* cells, which inflates per-type counts in a way that is
 easy to misread as biological variation.
 
 The cost of this default is that a plain query does not reproduce a published hemibrain figure. To
 do that, name the dataset you want by excluding the others, or pass `exclude_dbs=` to get everything
-and deduplicate yourself. `/list_connectome_datasets` gives the symbols.
+and deduplicate yourself. `/list_connectome_datasets` gives each dataset's short_form and symbol.
+
+The default names the datasets by **short_form**, not symbol. A symbol is a display acronym and moves
+to the newest version of a dataset (`FAFB` belongs on the FlyWire reconstruction, not the CATMAID
+tracing), so a default spelled with symbols would come to exclude the wrong dataset. Excluded datasets
+are echoed back by short_form. The old symbols `hb`, `fafb` and `fw` still name hemibrain, the CATMAID
+tracing and FlyWire, so existing callers keep their meaning.
 
 ## `/get_predicted_neurotransmitters`
 
@@ -215,7 +221,7 @@ absent.
 | `neuron_type` | **Required.** Neuron type label, synonym or FBbt id. Means itself *and its subclasses*, as on `/query_connectivity`. |
 | `aggregate` | `true` (default) returns flat per-class rows `{cell_type_id, cell_type, nt_id, nt_label, instances, percent_of_class, mean_confidence}`; `false` returns per-instance rows `{cell_type_id, cell_type, neuron_id, neuron_name, nt_id, nt_label, confidence, references, dataset}`. |
 | `split_by_dataset` | `true` (aggregate only) emits one row per `(cell_type, nt, dataset)` and adds a `dataset` column, so agreement across connectomes is visible. |
-| `exclude_dbs` | As on `/query_connectivity`; defaults to `hb,fafb`. Echoed back as `excluded_dbs`. |
+| `exclude_dbs` | As on `/query_connectivity`; defaults to `neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb`. Echoed back as `excluded_dbs`. |
 | `min_confidence` | Drop predictions below this confidence (0..1). |
 | `force_refresh` | Bypass the cache. |
 

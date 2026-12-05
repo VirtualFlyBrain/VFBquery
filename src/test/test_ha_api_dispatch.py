@@ -105,20 +105,20 @@ SITES = [
 ]
 
 
-def test_exclude_dbs_short_form_resolves_to_the_symbol():
+def test_exclude_dbs_short_form_is_already_canonical():
     resolved, rewritten = ha_api._resolve_exclude_dbs(["flywire783"], SITES)
-    assert resolved == ["fw"]
-    assert rewritten == ["flywire783"]
-
-
-def test_exclude_dbs_symbol_is_already_canonical():
-    resolved, rewritten = ha_api._resolve_exclude_dbs(["fw"], SITES)
-    assert resolved == ["fw"]
+    assert resolved == ["flywire783"]
     assert rewritten == []
 
 
+def test_exclude_dbs_symbol_resolves_to_the_short_form():
+    resolved, rewritten = ha_api._resolve_exclude_dbs(["fw"], SITES)
+    assert resolved == ["flywire783"]
+    assert rewritten == ["fw"]
+
+
 def test_exclude_dbs_default_resolves_to_itself():
-    """The cache-key property: shipping this must not orphan cached defaults."""
+    """The default is already canonical, so it is its own cache key."""
     from vfbquery.vfb_connectivity import DEFAULT_EXCLUDE_DBS
     resolved, rewritten = ha_api._resolve_exclude_dbs(
         list(DEFAULT_EXCLUDE_DBS), SITES)
@@ -128,14 +128,67 @@ def test_exclude_dbs_default_resolves_to_itself():
 
 def test_exclude_dbs_preserves_caller_order():
     resolved, _ = ha_api._resolve_exclude_dbs(["fafb", "hb"], SITES)
-    assert resolved == ["fafb", "hb"], "order must not be normalised"
+    assert resolved == ["catmaid_fafb", "neuprint_JRC_Hemibrain_1point2point1"], \
+        "order must not be normalised"
 
 
 def test_exclude_dbs_accepts_a_nickname():
     """`flywire` is not a spelling of anything, and is what people type."""
     resolved, rewritten = ha_api._resolve_exclude_dbs(["flywire"], SITES)
-    assert resolved == ["fw"]
+    assert resolved == ["flywire783"]
     assert rewritten == ["flywire"]
+
+
+# The sites as they are once the FAFB acronym moves to the FlyWire
+# reconstruction and the CATMAID tracing loses its symbol.
+SITES_AFTER_SWAP = [
+    {"label": "FlyWire web interface v783", "symbol": "FAFB", "short_form": "flywire783"},
+    {"label": "male CNS", "symbol": "mc", "short_form": "male_cns_v0_9"},
+    {"label": "hemibrain", "symbol": "hb",
+     "short_form": "neuprint_JRC_Hemibrain_1point2point1"},
+    {"label": "VFB CATMAID Adult Brain (FAFB)", "symbol": None,
+     "short_form": "catmaid_fafb"},
+]
+
+
+def test_default_still_excludes_the_catmaid_tracing_after_the_swap():
+    from vfbquery.vfb_connectivity import DEFAULT_EXCLUDE_DBS
+    resolved, rewritten = ha_api._resolve_exclude_dbs(
+        list(DEFAULT_EXCLUDE_DBS), SITES_AFTER_SWAP)
+    assert resolved == ["neuprint_JRC_Hemibrain_1point2point1", "catmaid_fafb"]
+    assert "flywire783" not in resolved
+    assert rewritten == []
+
+
+def test_legacy_fafb_still_means_the_catmaid_tracing_after_the_swap():
+    """VFB_connect and the MCP send ['hb', 'fafb']: that must not drop FlyWire."""
+    resolved, _ = ha_api._resolve_exclude_dbs(["hb", "fafb"], SITES_AFTER_SWAP)
+    assert resolved == ["neuprint_JRC_Hemibrain_1point2point1", "catmaid_fafb"]
+
+
+def test_new_FAFB_symbol_means_flywire_after_the_swap():
+    resolved, _ = ha_api._resolve_exclude_dbs(["FAFB"], SITES_AFTER_SWAP)
+    assert resolved == ["flywire783"]
+
+
+def test_retired_fw_still_means_flywire_after_the_swap():
+    resolved, _ = ha_api._resolve_exclude_dbs(["fw"], SITES_AFTER_SWAP)
+    assert resolved == ["flywire783"]
+
+
+def test_before_the_swap_fafb_and_fw_keep_their_meaning():
+    resolved, _ = ha_api._resolve_exclude_dbs(["fafb", "fw"], SITES)
+    assert resolved == ["catmaid_fafb", "flywire783"]
+
+
+def test_xref_db_fafb_and_FAFB_name_different_sites_after_the_swap():
+    """/xref?db= uses the same resolver: the two spellings must not merge."""
+    lower = [s["short_form"] for s in SITES_AFTER_SWAP
+             if ha_api._xref_matches_db(s, "fafb", ha_api._xref_db_candidates(SITES_AFTER_SWAP, "fafb"))]
+    upper = [s["short_form"] for s in SITES_AFTER_SWAP
+             if ha_api._xref_matches_db(s, "FAFB", ha_api._xref_db_candidates(SITES_AFTER_SWAP, "FAFB"))]
+    assert lower == ["catmaid_fafb"]
+    assert upper == ["flywire783"]
 
 
 def test_exclude_dbs_unknown_name_raises_with_a_suggestion():

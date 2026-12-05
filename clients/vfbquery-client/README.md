@@ -124,7 +124,7 @@ Two or more candidates are never guessed between — the error lists them so you
 server cannot resolve at all is a **warning plus zero rows**, not an error, because zero rows on
 their own are ambiguous: a misspelt type and a genuinely unconnected pair look identical.
 
-**Two connectome datasets are excluded by default**, `hb` (hemibrain) and `fafb` (CATMAID FAFB). The
+**Two connectome datasets are excluded by default**, hemibrain (`neuprint_JRC_Hemibrain_1point2point1`) and the CATMAID FAFB tracing (`catmaid_fafb`). The
 reason is double-counting rather than data quality. FAFB and FlyWire are two reconstructions of the
 same EM volume, so a cell traced in both is counted twice and partner counts silently double;
 FlyWire is the proofread one and is the one kept. Hemibrain is one hemisphere of one brain whose

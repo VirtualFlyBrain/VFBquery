@@ -35,19 +35,24 @@ from .owlery_client import SimpleVFBConnect
 
 #: Connectome datasets excluded unless the caller says otherwise.
 #:
-#: These are *symbols* as returned by :func:`list_connectome_datasets`, matched
-#: against both ``Site.short_form`` and ``Site.symbol[0]``.
+#: These are **short_forms** as returned by :func:`list_connectome_datasets`;
+#: the filter matches them against ``Site.short_form`` (and ``Site.symbol[0]``,
+#: so a caller may still pass a symbol). The default names the sites by
+#: short_form rather than symbol because a symbol is a display acronym that can
+#: move to a newer version of a dataset — ``FAFB`` belongs on the FlyWire
+#: reconstruction, not on the CATMAID tracing — and a default spelled ``fafb``
+#: would then exclude the wrong dataset, or nothing.
 #:
 #: The reason is double-counting, not data quality — both datasets are good, and
 #: both remain queryable by passing ``exclude_dbs=[]``:
 #:
-#: * ``fafb`` (*VFB CATMAID Adult Brain*) and ``fw`` (*FlyWire v783*) are two
+#: * ``catmaid_fafb`` (*VFB CATMAID Adult Brain*) and ``flywire783`` (*FlyWire v783*) are two
 #:   reconstructions of **the same EM volume**. A neuron traced in both appears
 #:   twice, so a connection found in both is counted twice, and any "how many
 #:   partners" number silently doubles for the cells that happen to have been
 #:   traced in both. FlyWire is the proofread whole-brain segmentation of that
 #:   volume, so it is the one kept.
-#: * ``hb`` (*hemibrain v1.2.1*) is a partial volume — one hemisphere of one
+#: * ``neuprint_JRC_Hemibrain_1point2point1`` (*hemibrain v1.2.1*) is a partial volume — one hemisphere of one
 #:   female brain — largely superseded for whole-brain questions by ``fw`` and
 #:   ``mc`` (*male CNS v0.9*). Its cells overlap heavily in type with those two
 #:   without being the same cells, which inflates per-type counts in a way that
@@ -57,7 +62,7 @@ from .owlery_client import SimpleVFBConnect
 #: for a naive query. It also means a default query does not reproduce a
 #: published hemibrain figure — pass ``exclude_dbs=[]`` for that, or
 #: ``exclude_dbs`` naming everything except the dataset you want.
-DEFAULT_EXCLUDE_DBS = ["hb", "fafb"]
+DEFAULT_EXCLUDE_DBS = ["neuprint_JRC_Hemibrain_1point2point1", "catmaid_fafb"]
 
 #: Above this many classes in a subclass closure, expansion is abandoned for
 #: that side and a warning is emitted. Nothing in FBbt between a nameable

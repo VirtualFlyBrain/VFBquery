@@ -285,7 +285,7 @@ async def _wait_loaded(client):
 
 def test_circuit_mode_serves_paths_and_names_the_run(tmp_path):
     from vfbquery.circuit_api import create_circuit_app
-    write_run(tmp_path / "run-1", datasets={"tiny": ("tn", DOWN), "hemi": ("hb", DOWN)})
+    write_run(tmp_path / "run-1", datasets={"tiny": ("tn", DOWN), "neuprint_JRC_Hemibrain_1point2point1": ("hb", DOWN)})
     (tmp_path / "CURRENT").write_text("run-1")
 
     async def calls(client):
@@ -307,10 +307,10 @@ def test_circuit_mode_serves_paths_and_names_the_run(tmp_path):
     assert body["run"] == "run-1"
     # hb is excluded by default, as on /query_connectivity.
     assert [b["dataset"] for b in body["datasets"]] == ["tiny"]
-    assert body["excluded_dbs"] == ["hemi"]
+    assert body["excluded_dbs"] == ["neuprint_JRC_Hemibrain_1point2point1"]
     assert any("colour" in w for w in body["warnings"])
     assert bad == 400
-    assert [b["dataset"] for b in all_dbs["datasets"]] == ["hemi", "tiny"]
+    assert [b["dataset"] for b in all_dbs["datasets"]] == ["neuprint_JRC_Hemibrain_1point2point1", "tiny"]
     assert st["serving"]["run"] == "run-1"
 
 

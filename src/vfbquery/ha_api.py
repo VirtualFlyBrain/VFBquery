@@ -2100,13 +2100,13 @@ def _resolve_exclude_dbs(values, sites):
 
     Two properties worth preserving if this is ever rewritten:
 
-    * The canonical form is the dataset's **symbol**, which is what
-      ``DEFAULT_EXCLUDE_DBS`` already holds. So the default resolves to itself
-      and the existing cache keys keep working — no cache churn from shipping
-      this. Only spellings that were previously broken get new keys.
-    * Caller order is preserved rather than sorted, for the same reason:
-      ``[hb, fafb]`` must not become ``[fafb, hb]`` and orphan every cached
-      default answer.
+    * The canonical form is the dataset's **short_form**, which is what
+      ``DEFAULT_EXCLUDE_DBS`` holds, so the default resolves to itself. Not the
+      symbol: a symbol is a display acronym that moves to the newest version of
+      a dataset (``FAFB`` to the FlyWire reconstruction), and a cache key or a
+      default spelled with it would then name a different dataset.
+    * Caller order is preserved rather than sorted, so a given spelling always
+      maps to the same cache key.
     """
     values = [v for v in (values or []) if v]
     if not values or not sites:
@@ -2122,7 +2122,7 @@ def _resolve_exclude_dbs(values, sites):
                 [n for s in sites for n in _xref_site_names(s) if n])
             continue
         for site in matched:
-            canon = site.get("symbol") or site.get("short_form") or site.get("label")
+            canon = site.get("short_form") or site.get("symbol") or site.get("label")
             if canon and canon not in seen:
                 seen.add(canon)
                 resolved.append(canon)
@@ -2154,7 +2154,7 @@ _CONNECTIVITY_PARAMS = frozenset({
 
 
 async def handle_query_connectivity(request):
-    """GET /query_connectivity?upstream_type=X&downstream_type=Y&weight=5&group_by_class=false&exclude_dbs=hb,fafb&include_graph=false
+    """GET /query_connectivity?upstream_type=X&downstream_type=Y&weight=5&group_by_class=false&exclude_dbs=neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb&include_graph=false
 
     A neuron type means itself or any of its subclasses, so ``Kenyon cell``
     finds Kenyon cells even though nothing is typed directly to that class.
@@ -2262,7 +2262,7 @@ _KNOWN_NT_PARAMS = frozenset({"neuron_type", "force_refresh"})
 
 
 async def handle_get_predicted_neurotransmitters(request):
-    """GET /get_predicted_neurotransmitters?neuron_type=X&aggregate=true&split_by_dataset=false&exclude_dbs=hb,fafb&min_confidence=0
+    """GET /get_predicted_neurotransmitters?neuron_type=X&aggregate=true&split_by_dataset=false&exclude_dbs=neuprint_JRC_Hemibrain_1point2point1,catmaid_fafb&min_confidence=0
 
     Predicted neurotransmitter(s) for a neuron type — itself or any subclass —
     from per-instance ``capable_of`` prediction edges (those carrying a
@@ -2994,6 +2994,20 @@ def _xref_tokens(name):
     return {t.lower() for t in _XREF_TOKEN_RE.findall(str(name or ""))}
 
 
+#: Symbols that have been retired or moved to another dataset, and the site
+#: they used to name. Callers written against the old symbols (VFB_connect and
+#: the MCP default to ``exclude_dbs=['hb', 'fafb']``) keep meaning the dataset
+#: they always meant. Consulted only when no live site carries the value as its
+#: exact (case-sensitive) symbol or short_form, so it never overrides the data.
+#: ``fafb`` matters most: once the FlyWire site carries ``FAFB``, the
+#: case-insensitive passes below would send ``fafb`` to FlyWire and a default
+#: query would drop the brain it is meant to keep.
+_RETIRED_SYMBOLS = {
+    "fafb": "catmaid_fafb",
+    "fw": "flywire783",
+}
+
+
 def _xref_db_candidates(sites, db):
     """Which of ``sites`` the caller's ``db`` means, resolved in strict order.
 
@@ -3003,6 +3017,11 @@ def _xref_db_candidates(sites, db):
     The passes are tried in order and the **first one that matches anything
     wins**, so a broader pass can never dilute a narrower one:
 
+    0. Exact and case-sensitive on a symbol or short_form, then the retired
+       symbols in :data:`_RETIRED_SYMBOLS`. This pass answers with the matched
+       site's normalised short_form, which is unique, so ``fafb`` (the CATMAID
+       tracing) and ``FAFB`` (the FlyWire reconstruction) stay apart even
+       though they normalise to the same string.
     1. Exact, normalised, across symbol / short_form / label. ``db=fw`` still
        means precisely the ``fw`` site even though ``flywire783`` contains
        ``fw`` as a substring, and ``db=hb`` does not drag in ``hemibrain``'s
@@ -3023,6 +3042,18 @@ def _xref_db_candidates(sites, db):
     if not want_norm:
         return set()
     want_tokens = _xref_tokens(db)
+
+    raw = str(db).strip()
+    sites = list(sites)
+    exact_case = {_xref_normalise(s.get("short_form") or s.get("symbol"))
+                  for s in sites if isinstance(s, dict)
+                  and raw in (str(s.get("symbol") or ""), str(s.get("short_form") or ""))}
+    exact_case.discard("")
+    if exact_case:
+        return exact_case
+    retired = _RETIRED_SYMBOLS.get(raw)
+    if retired and any(isinstance(s, dict) and s.get("short_form") == retired for s in sites):
+        return {_xref_normalise(retired)}
 
     # name -> its normalised form, for every non-empty name on every site.
     named = []

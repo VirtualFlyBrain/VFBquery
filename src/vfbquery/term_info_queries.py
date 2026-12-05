@@ -370,6 +370,7 @@ class Image:
     image_thumbnail: Optional[str] = ""
     image_wlz: Optional[str] = ""
     image_swc: Optional[str] = ""
+    image_precomputed: Optional[str] = ""
 
 @dataclass_json
 @dataclass
@@ -386,6 +387,7 @@ class TemplateChannel:
     image_thumbnail: Optional[str] = ""
     image_wlz: Optional[str] = ""
     image_swc: Optional[str] = ""
+    image_precomputed: Optional[str] = ""
 
     def get_voxel(self) -> Coordinates:
         return CoordinatesFactory.from_json_string(self.voxel)
@@ -406,7 +408,7 @@ class ChannelImage:
 
     def get_url(self, pre: str, post: str) -> str:
         try:
-            if self.image and pre == "" and ("volume" in post or post == "thumbnailT.png" or post == "citations.bibtex"):
+            if self.image and pre == "" and ("volume" in post or post == "thumbnailT.png" or post == "citations.bibtex" or post == "precomputed.zip"):
                 if ".obj" in post:
                     return self.image.image_obj.replace("http://", "https://")
                 if ".swc" in post:
@@ -419,6 +421,8 @@ class ChannelImage:
                      return self.image.image_nrrd.replace("http://", "https://")
                 if ".wlz" in post:
                      return self.image.image_wlz.replace("http://", "https://")
+                if post == "precomputed.zip":
+                     return (self.image.image_precomputed or "").replace("http://", "https://")
                 if ".bibtex" in post:
                      return (self.image.image_folder + post).replace("http://", "https://")
         except Exception as e:
@@ -440,6 +444,7 @@ class Domain:
     image_thumbnail: Optional[str] = ""
     image_wlz: Optional[str] = ""
     image_swc: Optional[str] = ""
+    image_precomputed: Optional[str] = ""
 
     def get_center(self) -> Optional[Coordinates]:
         if isinstance(self.center, str):
@@ -1154,6 +1159,12 @@ def serialize_term_info_to_dict(vfb_term: VfbTerminfo, variable, loaded_template
                             download_files.append(get_link(variable.getId() + "_pointCloud.obj", get_secure_data_url(temp_data)))
                             download_data.append({"obj": {"url": get_secure_data_url(temp_data), "local": template + "/PointCloudFiles(OBJ)/"}})
 
+                    # Precomputed - precomputed archive from the in_register_with edge (if present)
+                    temp_data = vfb_term.get_image_file2(alignment, "precomputed.zip")
+                    if temp_data:
+                        download_files.append(get_link(variable.getId() + "_precomputed.zip", get_secure_data_url(temp_data)))
+                        download_data.append({"precomputed": {"url": get_secure_data_url(temp_data), "local": template + "/PrecomputedFiles(ZIP)/"}})
+
                     # Download - NRRD stack
                     temp_data = vfb_term.get_image_file2(alignment, "volume.nrrd")
                     if "nrrd" in temp_data:
@@ -1194,6 +1205,12 @@ def serialize_term_info_to_dict(vfb_term: VfbTerminfo, variable, loaded_template
                     download_files.append(get_link(variable.getId() + ".wlz", get_secure_data_url(temp_data)))
                     download_data.append(
                         {"wlz": {"url": get_secure_data_url(temp_data), "local": template + "/Slices(WOOLZ)/"}})
+
+                # Precomputed - precomputed archive from the in_register_with edge (if present)
+                temp_data = vfb_term.get_image_file2(alignment, "precomputed.zip")
+                if temp_data:
+                    download_files.append(get_link(variable.getId() + "_precomputed.zip", get_secure_data_url(temp_data)))
+                    download_data.append({"precomputed": {"url": get_secure_data_url(temp_data), "local": template + "/PrecomputedFiles(ZIP)/"}})
 
                 # Download - NRRD stack
                 temp_data = vfb_term.get_image_file2(alignment, "volume.nrrd")
@@ -1236,6 +1253,14 @@ def serialize_term_info_to_dict(vfb_term: VfbTerminfo, variable, loaded_template
         if "wlz" in temp_data:
             download_files.append(get_link(variable.getId() + ".wlz", get_secure_data_url(temp_data)))
             download_data.append({"wlz": {"url": get_secure_data_url(temp_data), "local": template + "/Slices(WOOLZ)/" + variable.getId() + "_(" + variable.getName().replace(" ", "_") + ").wlz"}})
+
+        # Precomputed - precomputed archive from the in_register_with edge (if present)
+        temp_data = (vfb_term.template_channel.image_precomputed or "").replace("http://", "https://")
+        if temp_data:
+            download_files.append(get_link(variable.getId() + "_precomputed.zip", get_secure_data_url(temp_data)))
+            download_data.append({"precomputed": {"url": get_secure_data_url(temp_data), "local": template + "/PrecomputedFiles(ZIP)/" + variable.getId() + "_(" + variable.getName().replace(" ", "_") + ").zip"}})
+            data["downloads"] = download_files
+            data["filemeta"] = download_data
 
         # Download - NRRD stack
         temp_data = vfb_term.template_channel.image_nrrd

@@ -363,7 +363,7 @@ class CoordinatesField(fields.Nested):
         return f"X={value.X}, Y={value.Y}, Z={value.Z}" 
 
 class Image:
-    def __init__(self, id, label, thumbnail=None, thumbnail_transparent=None, nrrd=None, wlz=None, obj=None, swc=None, index=None, center=None, extent=None, voxel=None, orientation=None, type_id=None, type_label=None):
+    def __init__(self, id, label, thumbnail=None, thumbnail_transparent=None, nrrd=None, wlz=None, obj=None, swc=None, precomputed=None, index=None, center=None, extent=None, voxel=None, orientation=None, type_id=None, type_label=None):
         self.id = id
         self.label = label
         self.thumbnail = thumbnail
@@ -372,6 +372,7 @@ class Image:
         self.wlz = wlz
         self.obj = obj
         self.swc = swc
+        self.precomputed = precomputed
         self.index = index
         self.center = center
         self.extent = extent
@@ -400,6 +401,7 @@ class ImageSchema(Schema):
     wlz = fields.String(required=False, allow_none=True)
     obj = fields.String(required=False, allow_none=True)
     swc = fields.String(required=False, allow_none=True)
+    precomputed = fields.String(required=False, allow_none=True)
     index = fields.Integer(required=False, allow_none=True)
     center = fields.Nested(CoordinatesSchema(), required=False, allow_none=True)
     extent = fields.Nested(CoordinatesSchema(), required=False, allow_none=True)
@@ -423,6 +425,7 @@ class ImageField(fields.Nested):
                 , "wlz": value.wlz
                 , "obj": value.obj
                 , "swc": value.swc
+                , "precomputed": value.precomputed
                 , "index": value.index
                 , "center": value.center
                 , "extent": value.extent
@@ -7420,6 +7423,7 @@ def get_similar_morphology(neuron_short_form: str, return_dataframe=True, limit:
                     symbol: coalesce(template_anat.symbol[0], '')
                 }},
                 image_folder: COALESCE(irw.folder[0], ''),
+                image_precomputed: COALESCE(([]+irw.precomputed)[0], ''),
                 index: coalesce(apoc.convert.toInteger(irw.index[0]), []) + []
             }}
         }}) END AS channel_image, primary, nblast

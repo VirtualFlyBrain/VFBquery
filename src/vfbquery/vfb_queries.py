@@ -3402,7 +3402,15 @@ def get_instances(short_form: str, return_dataframe=True, limit: int = -1, offse
         # id-index: Owlery closure + ordered DISTINCT instance id list are cached
         # (small); we hydrate only the requested page, so ListAllAvailableImages
         # loads fully with the TRUE total and no 50k ceiling.
-        index = _get_instance_index(short_form)
+        #
+        # A forced refresh of this query must rebuild that id list too. It is a
+        # second cache layer under the result (`instance_index`), exactly as the
+        # Owlery id list is for the Owlery-based queries: without the flag the
+        # refresh cleared `instances` and re-hydrated it from the still-cached
+        # list, so images added by a data release stayed missing however often
+        # the query was refreshed (CACHING.md, "force_refresh and the instance
+        # id list").
+        index = _get_instance_index(short_form, force_refresh=force_fresh_active())
         class_ids = index["class_ids"]
         all_ids = index["ids"]
         total_ids = len(all_ids)

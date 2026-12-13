@@ -468,3 +468,22 @@ layers are rebuilt. `get_term_info` does not raise it (its force path already fa
 
 Older servers: delete the term's `owlery_ids` docs first (`id:vfb_query_owlery_ids_<term>_*` in the
 `vfbquery_cache` collection), then refresh. The talosconfig `vfbquery-force-refresh` Argo workflow does both.
+
+## force_refresh and the instance id list
+
+`ListAllAvailableImages` (`get_instances`) has the same two layers: the finished page (`instances`) and,
+underneath it, the ordered list of instance ids it pages over (`instance_index`, Solr docs
+`vfb_query_instance_index_<term>`, built by `_get_instance_index` from the Owlery subclass closure and one
+Neo4j query). `get_instances` asked for that list without passing the refresh on, so `force_refresh` cleared
+`instances` and rebuilt it from the old list. Seen 2026-12-13 after release v26.12.10: of 60 expression-pattern
+classes that had gained images, all 60 still listed the pre-release set after a forced refresh
+(`VFBexp_FBtp0099181FBtp0118640`: 6 images in the PDB, 0 listed; `VFBexp_FBtp0099169FBtp0118901`: 10 against 1),
+and would have until the list expired. `get_instances` now passes `force_fresh_active()` to
+`_get_instance_index`, so a forced `ListAllAvailableImages` rebuilds both layers.
+Test: `tests/test_force_refresh_instance_index.py`.
+
+As with the Owlery id list, a forced `get_term_info` does not raise the flag. After a data release, refresh
+`ListAllAvailableImages` for the changed classes before (or as well as) their term info, so the preview is
+computed from the rebuilt list.
+
+Older servers: delete the term's `vfb_query_instance_index_<term>` doc first, then refresh.

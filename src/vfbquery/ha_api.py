@@ -783,7 +783,12 @@ def _run_query(short_form, func_name, force_refresh=False, offset=0, limit=0):
     base_kwargs = {"return_dataframe": False}
     if func_name in PAGED_QUERY_FUNCS:
         base_kwargs["offset"] = offset
-        base_kwargs["limit"] = limit if (limit and limit > 0) else -1
+        if limit and limit > 0:
+            base_kwargs["limit"] = limit
+        elif func_name in DEFAULT_PAGE_FUNCS:
+            base_kwargs["limit"] = RESULT_ROW_CAP or -1
+        else:
+            base_kwargs["limit"] = -1
 
     # Defensive force_refresh forwarding.
     #
@@ -1139,6 +1144,16 @@ PAGED_QUERY_FUNCS = {
     "get_neurons_capable_of",
     "get_expression_pattern_fragments",
     "get_instances",
+    # Class connectivity pages through the release's table (vfbquery.class_connectivity_table): neuron is ~9 M rows.
+    "get_downstream_class_connectivity",
+    "get_upstream_class_connectivity",
+}
+
+#: Paged functions whose answer can run to millions of rows: a request without a limit gets one page of
+#: RESULT_ROW_CAP rows (``count`` says how many there are) instead of the whole answer being built in a worker.
+DEFAULT_PAGE_FUNCS = {
+    "get_downstream_class_connectivity",
+    "get_upstream_class_connectivity",
 }
 
 # Hard safety cap on rows returned to the client for ANY query. Broad terms

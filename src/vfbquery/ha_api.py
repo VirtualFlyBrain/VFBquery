@@ -707,9 +707,53 @@ QUERY_TYPE_MAP = {
 # GIL in the main event-loop process is never blocked.
 # ---------------------------------------------------------------------------
 
+#: Address-space ceiling per worker process, in MiB (``RLIMIT_AS``). 0 disables
+#: it. A worker over the ceiling gets ``MemoryError`` in the request that
+#: asked for too much, which fails that one request. Without it, one runaway
+#: query grows until the container hits its memory limit, and the kernel kills
+#: the whole pod with every worker's work in it (14 Dec 2026: class
+#: connectivity on "interneuron"). Idle workers measured about 3 GiB of
+#: address space for 0.8 GiB resident, so the default leaves about 9 GiB of
+#: real headroom per request.
+DEFAULT_WORKER_MEMORY_LIMIT_MB = 12288
+
+
+def _worker_memory_limit_bytes(value=None):
+    """The ``RLIMIT_AS`` to apply to a worker, in bytes, or ``None`` for none.
+
+    *value* defaults to ``VFBQUERY_WORKER_MEMORY_LIMIT_MB``. Anything that is
+    not a positive whole number of MiB means "no limit", so a typo in the
+    environment cannot cripple every worker.
+    """
+    if value is None:
+        value = os.getenv("VFBQUERY_WORKER_MEMORY_LIMIT_MB",
+                          str(DEFAULT_WORKER_MEMORY_LIMIT_MB))
+    try:
+        mib = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return mib * 1024 * 1024 if mib > 0 else None
+
+
+def _apply_worker_memory_limit():
+    """Set the worker's address-space ceiling; never fails the worker."""
+    limit = _worker_memory_limit_bytes()
+    if limit is None:
+        return
+    try:
+        import resource
+        _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    except Exception as e:  # pragma: no cover - platform without RLIMIT_AS
+        log.warning("Could not set worker memory limit: %s", e)
+
+
 def _init_worker():
     """Import vfbquery once per worker process."""
     global _vfb
+    _apply_worker_memory_limit()
     # Disable caching print spam in worker processes
     import io, contextlib
     with contextlib.redirect_stdout(io.StringIO()):
@@ -739,7 +783,12 @@ def _run_query(short_form, func_name, force_refresh=False, offset=0, limit=0):
     base_kwargs = {"return_dataframe": False}
     if func_name in PAGED_QUERY_FUNCS:
         base_kwargs["offset"] = offset
-        base_kwargs["limit"] = limit if (limit and limit > 0) else -1
+        if limit and limit > 0:
+            base_kwargs["limit"] = limit
+        elif func_name in DEFAULT_PAGE_FUNCS:
+            base_kwargs["limit"] = RESULT_ROW_CAP or -1
+        else:
+            base_kwargs["limit"] = -1
 
     # Defensive force_refresh forwarding.
     #
@@ -1095,6 +1144,16 @@ PAGED_QUERY_FUNCS = {
     "get_neurons_capable_of",
     "get_expression_pattern_fragments",
     "get_instances",
+    # Class connectivity pages through the release's table (vfbquery.class_connectivity_table): neuron is ~9 M rows.
+    "get_downstream_class_connectivity",
+    "get_upstream_class_connectivity",
+}
+
+#: Paged functions whose answer can run to millions of rows: a request without a limit gets one page of
+#: RESULT_ROW_CAP rows (``count`` says how many there are) instead of the whole answer being built in a worker.
+DEFAULT_PAGE_FUNCS = {
+    "get_downstream_class_connectivity",
+    "get_upstream_class_connectivity",
 }
 
 # Hard safety cap on rows returned to the client for ANY query. Broad terms

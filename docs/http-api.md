@@ -97,13 +97,21 @@ GET /run_query?id=FBbt_00007401&query_type=NeuronsPartHere
 |---|---|
 | `id` | **Required.** The term the query is *about*. (Not `short_form` — that is a common mistake and returns 400.) |
 | `query_type` | **Required.** One of the ~40 names — `ListAllAvailableImages`, `SubclassesOf`, `PartsOf`, `NeuronsPartHere`, `NeuronsSynaptic`, `NeuronsPresynapticHere`, `NeuronsPostsynapticHere`, `DownstreamClassConnectivity`, `UpstreamClassConnectivity`, `NeuronNeuronConnectivityQuery`, `NeuronInputsTo`, `SimilarMorphologyTo`, `anatScRNAseqQuery`, `clusterExpression`, `scRNAdatasetData`, `AnatomyExpressedIn`, `TransgeneExpressionHere`, `DatasetImages`, `AllDatasets`, `TermsForPub`, `FindStocks`, and more. |
-| `offset`, `limit` | Paging, for the 16 query types that support it. `limit=0` (the default) means the function's own page size. |
+| `offset`, `limit` | Paging, for the 18 query types that support it. `limit=0` (the default) means the function's own page size; for `DownstreamClassConnectivity` and `UpstreamClassConnectivity` that is 25,000 rows, and `count` is the size of the whole answer. |
 | `include_graph` | Include the graph structure alongside the table. |
 | `force_refresh` | Bypass the cache. |
 
 The response is a table: `headers` (one entry per column, carrying a `title`, a `type` and an
 `order`), `rows`, and `count`. **`count` is the number of results that exist, which is not always the
 number of rows returned** — see [Partial answers](#partial-answers).
+
+### Class connectivity comes from the release
+
+`DownstreamClassConnectivity` and `UpstreamClassConnectivity` are built once per data release, for every class,
+from the release's own database (`vfbquery.class_connectivity_table`), and served from that table. The answer is the
+class's own block of rows followed by one block per subclass. Page through it with `offset`/`limit` until you have
+`count` rows: a broad class such as `neuron` runs to millions of rows. Until a release's table is installed the
+queries are computed on request, as before.
 
 ## `/query_connectivity`
 

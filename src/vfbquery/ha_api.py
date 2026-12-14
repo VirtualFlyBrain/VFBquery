@@ -707,9 +707,53 @@ QUERY_TYPE_MAP = {
 # GIL in the main event-loop process is never blocked.
 # ---------------------------------------------------------------------------
 
+#: Address-space ceiling per worker process, in MiB (``RLIMIT_AS``). 0 disables
+#: it. A worker over the ceiling gets ``MemoryError`` in the request that
+#: asked for too much, which fails that one request. Without it, one runaway
+#: query grows until the container hits its memory limit, and the kernel kills
+#: the whole pod with every worker's work in it (14 Dec 2026: class
+#: connectivity on "interneuron"). Idle workers measured about 3 GiB of
+#: address space for 0.8 GiB resident, so the default leaves about 9 GiB of
+#: real headroom per request.
+DEFAULT_WORKER_MEMORY_LIMIT_MB = 12288
+
+
+def _worker_memory_limit_bytes(value=None):
+    """The ``RLIMIT_AS`` to apply to a worker, in bytes, or ``None`` for none.
+
+    *value* defaults to ``VFBQUERY_WORKER_MEMORY_LIMIT_MB``. Anything that is
+    not a positive whole number of MiB means "no limit", so a typo in the
+    environment cannot cripple every worker.
+    """
+    if value is None:
+        value = os.getenv("VFBQUERY_WORKER_MEMORY_LIMIT_MB",
+                          str(DEFAULT_WORKER_MEMORY_LIMIT_MB))
+    try:
+        mib = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return mib * 1024 * 1024 if mib > 0 else None
+
+
+def _apply_worker_memory_limit():
+    """Set the worker's address-space ceiling; never fails the worker."""
+    limit = _worker_memory_limit_bytes()
+    if limit is None:
+        return
+    try:
+        import resource
+        _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    except Exception as e:  # pragma: no cover - platform without RLIMIT_AS
+        log.warning("Could not set worker memory limit: %s", e)
+
+
 def _init_worker():
     """Import vfbquery once per worker process."""
     global _vfb
+    _apply_worker_memory_limit()
     # Disable caching print spam in worker processes
     import io, contextlib
     with contextlib.redirect_stdout(io.StringIO()):

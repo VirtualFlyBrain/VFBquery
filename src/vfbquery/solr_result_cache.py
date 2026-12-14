@@ -1535,8 +1535,10 @@ def with_solr_cache(query_type: str):
                         elif hasattr(result, 'head'):  # DataFrame
                             result = result.iloc[offset:offset + limit]
                         elif isinstance(result, dict) and 'rows' in result:
+                            # Keep every other key: the slice must still say
+                            # if the answer is partial or was not computed.
                             result = {
-                                'headers': result.get('headers', {}),
+                                **result,
                                 'rows': result['rows'][offset:offset + limit],
                                 'count': result.get('count', len(result.get('rows', []))),
                             }

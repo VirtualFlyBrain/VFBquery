@@ -5006,6 +5006,27 @@ def _has_positive_edge(edge_rows, weight_key):
     return False
 
 
+def _queried_class_ids(short_form):
+    """The class and every subclass, for a class-connectivity query.
+
+    Owlery's reasoner subclass closure is the canonical subclass set used
+    throughout VFBquery (e.g. get_instances) and is effectively cached, so it is
+    preferred to a fresh Neo4j SUBCLASSOF traversal; the Neo4j closure is the
+    fallback when Owlery is slow or down. Owlery excludes the class itself, so
+    it is added back.
+    """
+    try:
+        subclass_ids = vc.vfb.oc.get_subclasses(
+            query=f"<{short_form}>", query_by_label=False, verbose=False,
+            timeout=OWLERY_SUBCLASS_TIMEOUT,
+        )
+    except Exception as e:
+        print(f"Owlery subclass query failed for {short_form}: {e}; "
+              "falling back to Neo4j SUBCLASSOF closure")
+        subclass_ids = _neo4j_subclass_ids(short_form)
+    return {short_form, *(subclass_ids or [])}
+
+
 def _aggregate_class_connectivity(short_form, direction,
                                   neuron_root=NEURON_ROOT_SHORT_FORM,
                                   status=None):
@@ -5041,22 +5062,7 @@ def _aggregate_class_connectivity(short_form, direction,
     status.update(missing=0, total=0)
 
     # 1a. Queried (sub)classes in scope: the input term plus every subclass.
-    #     Reuse Owlery's reasoner subclass closure (the canonical subclass set
-    #     used throughout VFBquery, e.g. get_instances -- and effectively
-    #     cached) rather than a fresh Neo4j SUBCLASSOF traversal. Owlery
-    #     excludes the queried class itself, so
-    #     add it back.
-    try:
-        owl_query = f"<{short_form}>"
-        subclass_ids = vc.vfb.oc.get_subclasses(
-            query=owl_query, query_by_label=False, verbose=False,
-            timeout=OWLERY_SUBCLASS_TIMEOUT,
-        )
-    except Exception as e:
-        print(f"Owlery subclass query failed for {short_form}: {e}; "
-              "falling back to Neo4j SUBCLASSOF closure")
-        subclass_ids = _neo4j_subclass_ids(short_form)
-    query_class_ids = {short_form, *(subclass_ids or [])}
+    query_class_ids = _queried_class_ids(short_form)
 
     # 1b. queried (sub)class -> its instances (SUBCLASSOF closure), with labels.
     #     The proven anchored membership query (single variable-length walk
@@ -5259,6 +5265,145 @@ def _mark_partial(result, status):
     return result
 
 
+def _class_connectivity_headers():
+    """Column headers shared by the up- and downstream class queries."""
+    return {
+        'id': {'title': 'ID', 'type': 'selection_id', 'order': -1},
+        'upstream_class': {'title': 'Upstream Class', 'type': 'markdown', 'order': 0},
+        'downstream_class': {'title': 'Downstream Class', 'type': 'markdown', 'order': 1},
+        'total_n': {'title': 'Total N', 'type': 'number', 'order': 2},
+        'connected_n': {'title': 'Connected N', 'type': 'number', 'order': 3},
+        'percent_connected': {'title': '% Connected', 'type': 'number', 'order': 4},
+        'pairwise_connections': {'title': 'Pairwise Connections', 'type': 'number', 'order': 5},
+        'total_weight': {'title': 'Total Weight', 'type': 'number', 'order': 6},
+        'avg_weight': {'title': 'Avg Weight', 'type': 'number', 'order': 7},
+    }
+
+
+def _class_connectivity(short_form, direction, return_dataframe=True, limit=-1,
+                        offset=0, force_refresh=False):
+    """Serve a class-connectivity query: from the release's table when one is
+    installed (:mod:`vfbquery.class_connectivity_table`), else computed on
+    request and cached as before. Rows ``[offset, offset + limit)`` of the
+    answer are returned; ``count`` is always the whole answer's size, so a
+    caller pages to the end.
+    """
+    from . import class_connectivity_table
+    table = class_connectivity_table.current()
+    if table is not None:
+        return _class_connectivity_from_table(
+            table, short_form, direction, return_dataframe, limit, offset)
+    live = (_downstream_class_connectivity_live if direction == 'downstream'
+            else _upstream_class_connectivity_live)
+    result = live(short_form, return_dataframe=return_dataframe, limit=-1,
+                  force_refresh=force_refresh)
+    return _slice_answer(result, offset, limit)
+
+
+def _slice_answer(result, offset=0, limit=-1):
+    """Rows ``[offset, offset + limit)`` of a full answer; every other key kept."""
+    start = max(0, int(offset or 0))
+    if (limit is None or limit < 0) and not start:
+        return result
+    stop = None if (limit is None or limit < 0) else start + limit
+    if isinstance(result, pd.DataFrame):
+        return result.iloc[start:stop]
+    if isinstance(result, dict) and isinstance(result.get('rows'), list):
+        return {**result, 'rows': result['rows'][start:stop]}
+    return result
+
+
+def _class_connectivity_from_table(table, short_form, direction, return_dataframe,
+                                   limit, offset):
+    """Read one page of a class-connectivity answer from the release's table.
+
+    The blocks are those of the class and each subclass (the same closure the
+    on-request aggregation uses), the class's own block first, then the
+    subclasses' by id; within a block, rows are in the table's order
+    (``pairwise_connections`` descending). Only the blocks the page touches are
+    read.
+    """
+    partner_key, query_key = (('downstream_class', 'upstream_class')
+                              if direction == 'downstream'
+                              else ('upstream_class', 'downstream_class'))
+    sizes = table.block_sizes(direction, _queried_class_ids(short_form))
+    order = (([short_form] if short_form in sizes else [])
+             + sorted(q for q in sizes if q != short_form))
+    total = sum(sizes[q] for q in order)
+    start = max(0, int(offset or 0))
+    stop = total if (limit is None or limit < 0) else min(total, start + limit)
+    picked, pos = [], 0
+    for q in order:
+        n = sizes[q]
+        if pos >= stop:
+            break
+        if pos + n > start:
+            a, b = max(0, start - pos), min(n, stop - pos)
+            picked.extend((q, r) for r in table.rows(direction, q, a, b))
+        pos += n
+    labels = table.labels({q for q, _ in picked} | {r[0] for _, r in picked})
+    rows = []
+    for q, (pid, total_n, connected, pairwise, weight) in picked:
+        rows.append({
+            'id': pid,
+            '_label': labels.get(pid, pid),
+            'query_id': q,
+            '_query_label': labels.get(q, q),
+            'total_n': total_n,
+            'connected_n': connected,
+            'percent_connected': round((connected / total_n) * 100) if total_n else 0,
+            'pairwise_connections': pairwise,
+            'total_weight': weight,
+            'avg_weight': (weight / pairwise) if pairwise else 0,
+        })
+    rows = _format_class_connectivity_rows(rows, partner_key=partner_key, query_key=query_key)
+    if return_dataframe:
+        if not rows:
+            return pd.DataFrame()
+        return encode_markdown_links(pd.DataFrame(rows), ['upstream_class', 'downstream_class'])
+    if not total:
+        return {'headers': {}, 'rows': [], 'count': 0}
+    return {'headers': _class_connectivity_headers(), 'rows': rows, 'count': total}
+
+
+def get_downstream_class_connectivity(short_form: str, return_dataframe=True, limit: int = -1,
+                                      offset: int = 0, force_refresh: bool = False):
+    """
+    Downstream connectivity classes for a neuron class: the classes its neurons
+    send synapses to, as a block of rows for the class itself and one for each
+    subclass. Served from the release's table when installed, else computed on
+    request (see :func:`_downstream_class_connectivity_live`).
+
+    :param short_form: short form of the neuron class
+    :param return_dataframe: Returns pandas DataFrame if True, otherwise returns formatted dict
+    :param limit: rows to return (default -1: all of them)
+    :param offset: first row to return, for paging
+    :return: Downstream partner neuron classes with connectivity statistics;
+        ``count`` is the size of the whole answer
+    """
+    return _class_connectivity(short_form, 'downstream', return_dataframe, limit,
+                               offset, force_refresh)
+
+
+def get_upstream_class_connectivity(short_form: str, return_dataframe=True, limit: int = -1,
+                                    offset: int = 0, force_refresh: bool = False):
+    """
+    Upstream connectivity classes for a neuron class: the classes whose neurons
+    send it synapses, as a block of rows for the class itself and one for each
+    subclass. Served from the release's table when installed, else computed on
+    request (see :func:`_upstream_class_connectivity_live`).
+
+    :param short_form: short form of the neuron class
+    :param return_dataframe: Returns pandas DataFrame if True, otherwise returns formatted dict
+    :param limit: rows to return (default -1: all of them)
+    :param offset: first row to return, for paging
+    :return: Upstream partner neuron classes with connectivity statistics;
+        ``count`` is the size of the whole answer
+    """
+    return _class_connectivity(short_form, 'upstream', return_dataframe, limit,
+                               offset, force_refresh)
+
+
 def _format_class_connectivity_rows(rows, partner_key, query_key):
     """Populate both markdown-link class columns expected by the v2 layout and
     drop the internal ``_label`` / ``_query_label`` fields.
@@ -5287,7 +5432,7 @@ def _format_class_connectivity_rows(rows, partner_key, query_key):
 
 
 @with_solr_cache('downstream_class_connectivity_query')
-def get_downstream_class_connectivity(short_form: str, return_dataframe=True, limit: int = -1):
+def _downstream_class_connectivity_live(short_form: str, return_dataframe=True, limit: int = -1):
     """
     Retrieves downstream connectivity classes for the specified neuron class
     AND, as separate row blocks, for each of its subclasses.
@@ -5348,22 +5493,12 @@ def get_downstream_class_connectivity(short_form: str, return_dataframe=True, li
         df = encode_markdown_links(df, ['upstream_class', 'downstream_class'])
         return df
 
-    headers = {
-        'id': {'title': 'ID', 'type': 'selection_id', 'order': -1},
-        'upstream_class': {'title': 'Upstream Class', 'type': 'markdown', 'order': 0},
-        'downstream_class': {'title': 'Downstream Class', 'type': 'markdown', 'order': 1},
-        'total_n': {'title': 'Total N', 'type': 'number', 'order': 2},
-        'connected_n': {'title': 'Connected N', 'type': 'number', 'order': 3},
-        'percent_connected': {'title': '% Connected', 'type': 'number', 'order': 4},
-        'pairwise_connections': {'title': 'Pairwise Connections', 'type': 'number', 'order': 5},
-        'total_weight': {'title': 'Total Weight', 'type': 'number', 'order': 6},
-        'avg_weight': {'title': 'Avg Weight', 'type': 'number', 'order': 7},
-    }
+    headers = _class_connectivity_headers()
     return _mark_partial({'headers': headers, 'rows': rows, 'count': total_count}, status)
 
 
 @with_solr_cache('upstream_class_connectivity_query')
-def get_upstream_class_connectivity(short_form: str, return_dataframe=True, limit: int = -1):
+def _upstream_class_connectivity_live(short_form: str, return_dataframe=True, limit: int = -1):
     """
     Retrieves upstream connectivity classes for the specified neuron class
     AND, as separate row blocks, for each of its subclasses.
@@ -5422,17 +5557,7 @@ def get_upstream_class_connectivity(short_form: str, return_dataframe=True, limi
         df = encode_markdown_links(df, ['upstream_class', 'downstream_class'])
         return df
 
-    headers = {
-        'id': {'title': 'ID', 'type': 'selection_id', 'order': -1},
-        'upstream_class': {'title': 'Upstream Class', 'type': 'markdown', 'order': 0},
-        'downstream_class': {'title': 'Downstream Class', 'type': 'markdown', 'order': 1},
-        'total_n': {'title': 'Total N', 'type': 'number', 'order': 2},
-        'connected_n': {'title': 'Connected N', 'type': 'number', 'order': 3},
-        'percent_connected': {'title': '% Connected', 'type': 'number', 'order': 4},
-        'pairwise_connections': {'title': 'Pairwise Connections', 'type': 'number', 'order': 5},
-        'total_weight': {'title': 'Total Weight', 'type': 'number', 'order': 6},
-        'avg_weight': {'title': 'Avg Weight', 'type': 'number', 'order': 7},
-    }
+    headers = _class_connectivity_headers()
     return _mark_partial({'headers': headers, 'rows': rows, 'count': total_count}, status)
 
 

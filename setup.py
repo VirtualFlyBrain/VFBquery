@@ -46,6 +46,8 @@ setup(
         # Circuit mode (vfbquery.circuit_api): k-shortest paths over the
         # circuit graphs. Only the circuit deployment needs it.
         "circuit": ["igraph"],
+        # Release-time builds run by the data pipeline (vfbquery.class_connectivity_table).
+        "release": ["numpy", "scipy"],
     },
     python_requires=">=3.7",
     project_urls={  # Optional

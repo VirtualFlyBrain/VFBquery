@@ -163,7 +163,7 @@ def test_instances_without_edges_are_counted_not_missing(monkeypatch):
 
 def test_partial_result_is_flagged_and_complete_result_is_not(monkeypatch):
     _wire(monkeypatch)
-    full = vq.get_downstream_class_connectivity.__wrapped__(
+    full = vq._downstream_class_connectivity_live.__wrapped__(
         CLASS, return_dataframe=False)
     assert full["count"] == 1 and vq.PARTIAL_RESULT_KEY not in full
 
@@ -177,7 +177,7 @@ def test_partial_result_is_flagged_and_complete_result_is_not(monkeypatch):
 def test_upstream_shares_the_same_paths(monkeypatch):
     _wire(monkeypatch, membership=False)
     with pytest.raises(vq.ConnectivityBackendError):
-        vq.get_upstream_class_connectivity.__wrapped__(
+        vq._upstream_class_connectivity_live.__wrapped__(
             CLASS, return_dataframe=False)
 
 

@@ -144,6 +144,85 @@ class ConnectivityBackendError(RuntimeError):
     """
 
 
+#: Largest class-connectivity query computed on request, as the number of
+#: connected neurons (``has_neuron_connectivity`` instances of the class and all
+#: its subclasses). The aggregation holds every one of those neurons' partner
+#: rows in memory at once: about 1 GiB plus 140 KiB per connected neuron was
+#: measured on 14 Dec 2026, so "interneuron" (FBbt_00005125, ~470,000 connected
+#: neurons) needs tens of GiB. One such call, started by an ordinary term-info
+#: preview and re-run on every visit because it never finished, killed the whole
+#: VFBquery pod (48 GiB, 20 workers) repeatedly. Above the limit the query
+#: answers "not computed: too broad" straight away. 0 disables the check.
+CLASS_CONNECTIVITY_MAX_INSTANCES = int(os.environ.get(
+    "VFBQUERY_CLASS_CONNECTIVITY_MAX_INSTANCES", "20000"))
+
+#: Result key set on a dict result that was deliberately not computed. It
+#: carries ``reason``, ``message`` and the numbers behind the decision. The
+#: result has ``count`` -1 and no rows, so the Solr result cache does not store
+#: it; a term-info preview built from it is marked complete (see
+#: :func:`fill_query_results`), so the term's own cache entry is stored and the
+#: query is not re-run on every visit.
+NOT_COMPUTED_KEY = 'not_computed'
+
+
+class ClassConnectivityTooBroad(Exception):
+    """A class-connectivity query covers more connected neurons than
+    :data:`CLASS_CONNECTIVITY_MAX_INSTANCES` and was not run."""
+
+    def __init__(self, short_form, connected, limit):
+        self.short_form = short_form
+        self.connected = connected
+        self.limit = limit
+        super().__init__(
+            f"{short_form} has {connected:,} connected neurons over its "
+            f"subclasses, more than the {limit:,} a class connectivity query "
+            f"aggregates on request")
+
+
+def _count_connectivity_instances(short_form):
+    """Connected neurons (``has_neuron_connectivity`` instances) of the class
+    and all its subclasses, counted in Neo4j. Cheap next to the aggregation
+    itself, and returns one number rather than the instance lists."""
+    quoted = short_form.replace("\\", "\\\\").replace("'", "\\'")
+    query = (
+        f"MATCH (c:Class {{short_form: '{quoted}'}})<-[:SUBCLASSOF*0..]-(:Class)"
+        "<-[:INSTANCEOF]-(n:Individual:has_neuron_connectivity) "
+        "RETURN count(DISTINCT n) AS n"
+    )
+    try:
+        raw = vc.nc.commit_list([query])
+    except Exception as e:
+        raise ConnectivityBackendError(
+            f"Connected-neuron count query failed for {short_form}: {e}") from e
+    if not isinstance(raw, list):
+        raise ConnectivityBackendError(
+            f"Connected-neuron count query failed for {short_form}")
+    rows = get_dict_cursor()(raw)
+    return int(rows[0].get('n') or 0) if rows else 0
+
+
+def _not_computed_class_connectivity(exc, headers):
+    """The answer for a class-connectivity query too broad to aggregate."""
+    message = (
+        f"Not computed: this class has {exc.connected:,} connected neurons over "
+        f"its subclasses, more than the {exc.limit:,} this query aggregates on "
+        "request. Choose a more specific subclass.")
+    return {
+        'headers': headers,
+        'rows': [],
+        'count': PREVIEW_COUNT_UNKNOWN,
+        # The API's convention for "a well-formed 200 that is not the whole
+        # answer": clients re-raise these (docs/http-api.md, Partial answers).
+        'warnings': [message],
+        NOT_COMPUTED_KEY: {
+            'reason': 'too_broad',
+            'connected_neurons': exc.connected,
+            'limit': exc.limit,
+            'message': message,
+        },
+    }
+
+
 class Neo4jQueryError(RuntimeError):
     """A Neo4j query errored or timed out instead of returning a result.
 
@@ -3205,8 +3284,11 @@ def _schedule_preview_warm(short_form):
             # only runs when no complete entry exists) and force_refresh would
             # also discard every sub-query cache under fill_query_results.
             warmed = vfbquery.get_term_info(short_form, preview=True)
+            # A preview resolved without a count (too broad to compute, or
+            # more than the counting cap) is final too.
             complete = bool(warmed) and all(
-                q.get('count', -1) >= 0 for q in (warmed.get('Queries') or []))
+                q.get('count', -1) >= 0 or preview_is_resolved(q)
+                for q in (warmed.get('Queries') or []))
         except Exception as e:
             print(f"Background term_info preview warm failed for {short_form}: {e}")
         finally:
@@ -4932,40 +5014,74 @@ def _get_partner_class_ancestors(direct_partner_ids, neuron_root=NEURON_ROOT_SHO
     return ids, labels
 
 
-def _build_partner_instance_class_membership(class_ids):
-    """Build ``instance_id -> set(class_ids)`` for the supplied partner
-    classes, using a single Cypher round-trip with SUBCLASSOF closure.
+#: Ids per Neo4j / Solr round-trip when fetching per-instance data in bulk.
+_CONNECTIVITY_BATCH = 1000
 
-    Multi-typed instances appear in multiple class sets, which is exactly what
-    we need for set-union aggregation across hierarchy levels. Doing this with
-    one batched query rather than per-class avoids hundreds of round-trips
-    when ``class_ids`` is large.
+
+def _partner_instance_memberships(instance_ids, class_ids):
+    """Build ``instance_id -> set(class_ids)`` for the given partner instances,
+    restricted to the given (in-scope) partner classes, with SUBCLASSOF closure.
+
+    Multi-typed instances appear under several classes, which is what the
+    set-union aggregation needs. Asks only about the instances the caller will
+    look up, in batches, so memory follows the queried class's edges rather
+    than the size of the partner classes. Raises
+    :class:`ConnectivityBackendError` if a batch fails: an empty map would
+    otherwise read as "no partners".
     """
-    if not class_ids:
+    if not instance_ids or not class_ids:
         return {}
     class_list = sorted(class_ids)
+    ids = sorted(instance_ids)
+    instance_to_classes = {}
+    for k in range(0, len(ids), _CONNECTIVITY_BATCH):
+        query = (
+            "MATCH (n:Individual:has_neuron_connectivity)-[:INSTANCEOF]->(:Class)"
+            "-[:SUBCLASSOF*0..]->(c:Class) "
+            "WHERE n.short_form IN %s AND c.short_form IN %s "
+            "RETURN n.short_form AS iid, collect(DISTINCT c.short_form) AS cids"
+            % (ids[k:k + _CONNECTIVITY_BATCH], class_list)
+        )
+        try:
+            raw = vc.nc.commit_list([query])
+        except Exception as e:
+            raw = e
+        if not isinstance(raw, list):
+            raise ConnectivityBackendError(
+                f"Partner instance membership query failed "
+                f"({len(ids)} partner instances, {len(class_list)} classes)")
+        for row in get_dict_cursor()(raw):
+            iid = row.get('iid')
+            if iid:
+                instance_to_classes[iid] = set(row.get('cids') or [])
+    return instance_to_classes
+
+
+def _partner_class_totals(class_ids):
+    """``class_id -> number of connected instances`` (SUBCLASSOF closure) for
+    the given partner classes: the denominator when the partner is the
+    presynaptic side. Counted in Neo4j; raises
+    :class:`ConnectivityBackendError` on failure."""
+    if not class_ids:
+        return {}
     query = (
         "MATCH (c:Class)<-[:SUBCLASSOF*0..]-(:Class)<-[:INSTANCEOF]-"
         "(n:Individual:has_neuron_connectivity) "
         "WHERE c.short_form IN %s "
-        "RETURN c.short_form AS cid, collect(DISTINCT n.short_form) AS iids"
-        % class_list
+        "RETURN c.short_form AS cid, count(DISTINCT n) AS n" % sorted(class_ids)
     )
     try:
-        results = vc.nc.commit_list([query])
-        rows = get_dict_cursor()(results)
+        raw = vc.nc.commit_list([query])
     except Exception as e:
-        print(f"Partner class membership query failed: {e}")
-        return {}
-    instance_to_classes = {}
-    for row in rows:
-        cid = row.get('cid')
-        for iid in row.get('iids') or []:
-            instance_to_classes.setdefault(iid, set()).add(cid)
-    return instance_to_classes
+        raw = e
+    if not isinstance(raw, list):
+        raise ConnectivityBackendError(
+            f"Partner class count query failed ({len(class_ids)} classes)")
+    return {r['cid']: int(r.get('n') or 0)
+            for r in get_dict_cursor()(raw) if r.get('cid')}
 
 
-def _bulk_fetch_per_instance_connectivity(instance_ids):
+def _bulk_fetch_per_instance_connectivity(instance_ids, keep_keys=None):
     """Bulk-fetch cached ``neuron_neuron_connectivity_query`` results from the
     Solr cache collection for the given instance IDs.
 
@@ -4973,7 +5089,19 @@ def _bulk_fetch_per_instance_connectivity(instance_ids):
     list-of-partner-rows and ``missing`` lists instances that had no cache hit.
     Tries the ``_dataframe_False`` variant first (rows are easy to parse),
     then falls back to ``_dataframe_True`` for any instances still missing.
+
+    ``keep_keys``, if given, keeps only those keys of each partner row. The
+    rows also carry labels, links and thumbnails, about 38 KiB per neuron once
+    parsed, and every queried neuron's rows are held at once, so callers that
+    need two fields should say so. Ids are fetched in batches of
+    ``_CONNECTIVITY_BATCH`` so no single Solr response holds them all.
     """
+    def _slim(rows):
+        if not keep_keys:
+            return rows
+        return [{k: r.get(k) for k in keep_keys}
+                for r in rows if isinstance(r, dict)]
+
     if not instance_ids:
         return {}, []
     instance_ids = list(instance_ids)
@@ -4983,41 +5111,43 @@ def _bulk_fetch_per_instance_connectivity(instance_ids):
         remaining = [i for i in instance_ids if i not in found]
         if not remaining:
             break
-        cache_ids = [f'{prefix}{i}{suffix}' for i in remaining]
-        try:
-            results = vfb_solr.search(
-                q='*:*',
-                fq='{!terms f=id}' + ','.join(cache_ids),
-                fl='id,cache_data',
-                rows=len(cache_ids),
-            )
-        except Exception as e:
-            print(f"Bulk per-instance cache fetch failed ({suffix}): {e}")
-            continue
-        for doc in results.docs:
-            doc_id = doc.get('id')
-            cache_data_raw = doc.get('cache_data')
-            if isinstance(cache_data_raw, list):
-                cache_data_raw = cache_data_raw[0] if cache_data_raw else None
-            if not doc_id or not cache_data_raw:
-                continue
-            if not (doc_id.startswith(prefix) and doc_id.endswith(suffix)):
-                continue
-            iid = doc_id[len(prefix):-len(suffix)]
+        for k in range(0, len(remaining), _CONNECTIVITY_BATCH):
+            cache_ids = [f'{prefix}{i}{suffix}'
+                         for i in remaining[k:k + _CONNECTIVITY_BATCH]]
             try:
-                cached = json.loads(cache_data_raw)
-                result = cached.get('result')
-                if isinstance(result, str):
-                    result = json.loads(result)
-                if isinstance(result, dict):
-                    rows = result.get('rows', [])
-                elif isinstance(result, list):
-                    rows = result
-                else:
-                    rows = []
-                found[iid] = rows
+                results = vfb_solr.search(
+                    q='*:*',
+                    fq='{!terms f=id}' + ','.join(cache_ids),
+                    fl='id,cache_data',
+                    rows=len(cache_ids),
+                )
             except Exception as e:
-                print(f"Failed to parse cached connectivity for {iid}: {e}")
+                print(f"Bulk per-instance cache fetch failed ({suffix}): {e}")
+                continue
+            for doc in results.docs:
+                doc_id = doc.get('id')
+                cache_data_raw = doc.get('cache_data')
+                if isinstance(cache_data_raw, list):
+                    cache_data_raw = cache_data_raw[0] if cache_data_raw else None
+                if not doc_id or not cache_data_raw:
+                    continue
+                if not (doc_id.startswith(prefix) and doc_id.endswith(suffix)):
+                    continue
+                iid = doc_id[len(prefix):-len(suffix)]
+                try:
+                    cached = json.loads(cache_data_raw)
+                    result = cached.get('result')
+                    if isinstance(result, str):
+                        result = json.loads(result)
+                    if isinstance(result, dict):
+                        rows = result.get('rows', [])
+                    elif isinstance(result, list):
+                        rows = result
+                    else:
+                        rows = []
+                    found[iid] = _slim(rows)
+                except Exception as e:
+                    print(f"Failed to parse cached connectivity for {iid}: {e}")
     missing = [i for i in instance_ids if i not in found]
     if missing:
         # A miss here is not a missing bulk index -- it is VFBquery's own
@@ -5041,7 +5171,7 @@ def _bulk_fetch_per_instance_connectivity(instance_ids):
                 still_missing.append(iid)
                 continue
             if isinstance(result, dict):
-                found[iid] = result.get('rows', [])
+                found[iid] = _slim(result.get('rows', []))
             else:
                 still_missing.append(iid)
         missing = still_missing
@@ -5092,6 +5222,14 @@ def _aggregate_class_connectivity(short_form, direction,
     if status is None:
         status = {}
     status.update(missing=0, total=0)
+
+    # 0. Refuse classes too broad to aggregate in one worker's memory, before
+    #    any of the expensive steps. One count query, one number back.
+    if CLASS_CONNECTIVITY_MAX_INSTANCES > 0:
+        connected = _count_connectivity_instances(short_form)
+        if connected > CLASS_CONNECTIVITY_MAX_INSTANCES:
+            raise ClassConnectivityTooBroad(
+                short_form, connected, CLASS_CONNECTIVITY_MAX_INSTANCES)
 
     # 1a. Queried (sub)classes in scope: the input term plus every subclass.
     #     Reuse Owlery's reasoner subclass closure (the canonical subclass set
@@ -5160,7 +5298,9 @@ def _aggregate_class_connectivity(short_form, direction,
     #    misses are skipped with a warning; the resulting connected_n /
     #    pairwise / total_weight will be a slight underestimate when this
     #    happens.
-    found_edges, missing = _bulk_fetch_per_instance_connectivity(all_instances)
+    weight_key = 'outputs' if direction == 'downstream' else 'inputs'
+    found_edges, missing = _bulk_fetch_per_instance_connectivity(
+        all_instances, keep_keys=('id', weight_key))
     status.update(missing=len(missing), total=len(all_instances))
     if missing:
         print(
@@ -5176,8 +5316,6 @@ def _aggregate_class_connectivity(short_form, direction,
             f"Per-instance connectivity unavailable for all "
             f"{len(all_instances)} instances under {short_form}"
         )
-
-    weight_key = 'outputs' if direction == 'downstream' else 'inputs'
 
     # 3. Direct partner classes from the existing class-level connectivity
     #    field (already cached, unioned across the input term's subclass docs)
@@ -5213,30 +5351,33 @@ def _aggregate_class_connectivity(short_form, direction,
             )
         return []
 
-    # 5. Build partner_instance_id -> {class_ids it belongs to}, restricted
-    #    to in-scope partner classes. The helper already returns this
-    #    instance -> {classes} mapping, so it is used directly. From it we also
-    #    derive the total instance count per partner class (with SUBCLASSOF
-    #    closure), which is the denominator when the partner is the presynaptic
-    #    side (the upstream direction — see VFB_connect parity below).
-    instance_to_partner_classes = _build_partner_instance_class_membership(partner_class_ids)
-    if not instance_to_partner_classes:
-        # partner_class_ids is non-empty here and every one of those classes
-        # has at least one connectivity instance (that is how it became a
-        # partner), so an empty membership map is the Neo4j query failing —
-        # the helper swallows the exception and returns {} — and would
-        # otherwise yield count 0 with no error.
-        raise ConnectivityBackendError(
-            f"Partner class membership query failed for {short_form} "
-            f"({len(partner_class_ids)} partner classes)"
-        )
-    partner_class_total = defaultdict(int)
-    _partner_class_members = defaultdict(set)
-    for iid, classes in instance_to_partner_classes.items():
-        for c in classes:
-            _partner_class_members[c].add(iid)
-    for c, members in _partner_class_members.items():
-        partner_class_total[c] = len(members)
+    # 5. partner_instance_id -> {in-scope partner classes it belongs to}, for
+    #    the partner instances that actually occur in the queried instances'
+    #    edges -- the only ones the aggregation below ever looks up. Fetching
+    #    the membership of every instance of every partner class instead (the
+    #    partner classes reach up to ``neuron``) materialised nearly every
+    #    connected neuron once per ancestor level, about 1 GiB, on every call.
+    #    When the partner is the presynaptic side (upstream direction) the
+    #    total instance count per partner class is also needed; it is counted
+    #    in Neo4j rather than built from those lists.
+    partner_instance_ids = set()
+    for edges in found_edges.values():
+        for prow in edges or []:
+            n2 = prow.get('id')
+            if not n2:
+                continue
+            try:
+                if float(prow.get(weight_key) or 0) > 0:
+                    partner_instance_ids.add(n2)
+            except (TypeError, ValueError):
+                continue
+    if not partner_instance_ids:
+        return []
+    instance_to_partner_classes = _partner_instance_memberships(
+        partner_instance_ids, partner_class_ids)
+    partner_class_total = (
+        {} if direction == 'downstream'
+        else _partner_class_totals(partner_class_ids))
 
     # 6. Aggregate edges into per-(partner-class) buckets via set-union
     #    semantics, separately for each queried (sub)class.
@@ -5338,6 +5479,21 @@ def _mark_partial(result, status):
     return result
 
 
+def _class_connectivity_headers():
+    """Column headers shared by the up- and downstream class queries."""
+    return {
+        'id': {'title': 'ID', 'type': 'selection_id', 'order': -1},
+        'upstream_class': {'title': 'Upstream Class', 'type': 'markdown', 'order': 0},
+        'downstream_class': {'title': 'Downstream Class', 'type': 'markdown', 'order': 1},
+        'total_n': {'title': 'Total N', 'type': 'number', 'order': 2},
+        'connected_n': {'title': 'Connected N', 'type': 'number', 'order': 3},
+        'percent_connected': {'title': '% Connected', 'type': 'number', 'order': 4},
+        'pairwise_connections': {'title': 'Pairwise Connections', 'type': 'number', 'order': 5},
+        'total_weight': {'title': 'Total Weight', 'type': 'number', 'order': 6},
+        'avg_weight': {'title': 'Avg Weight', 'type': 'number', 'order': 7},
+    }
+
+
 def _format_class_connectivity_rows(rows, partner_key, query_key):
     """Populate both markdown-link class columns expected by the v2 layout and
     drop the internal ``_label`` / ``_query_label`` fields.
@@ -5406,7 +5562,14 @@ def get_downstream_class_connectivity(short_form: str, return_dataframe=True, li
     :return: Downstream partner neuron classes with connectivity statistics
     """
     status = {}
-    rows = _aggregate_class_connectivity(short_form, 'downstream', status=status)
+    try:
+        rows = _aggregate_class_connectivity(short_form, 'downstream', status=status)
+    except ClassConnectivityTooBroad as e:
+        # A DataFrame has nowhere to say why it is empty, and an empty one
+        # would read as "no partners", so that caller gets the exception.
+        if return_dataframe:
+            raise
+        return _not_computed_class_connectivity(e, _class_connectivity_headers())
     if not rows:
         if return_dataframe:
             return pd.DataFrame()
@@ -5427,17 +5590,7 @@ def get_downstream_class_connectivity(short_form: str, return_dataframe=True, li
         df = encode_markdown_links(df, ['upstream_class', 'downstream_class'])
         return df
 
-    headers = {
-        'id': {'title': 'ID', 'type': 'selection_id', 'order': -1},
-        'upstream_class': {'title': 'Upstream Class', 'type': 'markdown', 'order': 0},
-        'downstream_class': {'title': 'Downstream Class', 'type': 'markdown', 'order': 1},
-        'total_n': {'title': 'Total N', 'type': 'number', 'order': 2},
-        'connected_n': {'title': 'Connected N', 'type': 'number', 'order': 3},
-        'percent_connected': {'title': '% Connected', 'type': 'number', 'order': 4},
-        'pairwise_connections': {'title': 'Pairwise Connections', 'type': 'number', 'order': 5},
-        'total_weight': {'title': 'Total Weight', 'type': 'number', 'order': 6},
-        'avg_weight': {'title': 'Avg Weight', 'type': 'number', 'order': 7},
-    }
+    headers = _class_connectivity_headers()
     return _mark_partial({'headers': headers, 'rows': rows, 'count': total_count}, status)
 
 
@@ -5480,7 +5633,14 @@ def get_upstream_class_connectivity(short_form: str, return_dataframe=True, limi
     :return: Upstream partner neuron classes with connectivity statistics
     """
     status = {}
-    rows = _aggregate_class_connectivity(short_form, 'upstream', status=status)
+    try:
+        rows = _aggregate_class_connectivity(short_form, 'upstream', status=status)
+    except ClassConnectivityTooBroad as e:
+        # A DataFrame has nowhere to say why it is empty, and an empty one
+        # would read as "no partners", so that caller gets the exception.
+        if return_dataframe:
+            raise
+        return _not_computed_class_connectivity(e, _class_connectivity_headers())
     if not rows:
         if return_dataframe:
             return pd.DataFrame()
@@ -5501,17 +5661,7 @@ def get_upstream_class_connectivity(short_form: str, return_dataframe=True, limi
         df = encode_markdown_links(df, ['upstream_class', 'downstream_class'])
         return df
 
-    headers = {
-        'id': {'title': 'ID', 'type': 'selection_id', 'order': -1},
-        'upstream_class': {'title': 'Upstream Class', 'type': 'markdown', 'order': 0},
-        'downstream_class': {'title': 'Downstream Class', 'type': 'markdown', 'order': 1},
-        'total_n': {'title': 'Total N', 'type': 'number', 'order': 2},
-        'connected_n': {'title': 'Connected N', 'type': 'number', 'order': 3},
-        'percent_connected': {'title': '% Connected', 'type': 'number', 'order': 4},
-        'pairwise_connections': {'title': 'Pairwise Connections', 'type': 'number', 'order': 5},
-        'total_weight': {'title': 'Total Weight', 'type': 'number', 'order': 6},
-        'avg_weight': {'title': 'Avg Weight', 'type': 'number', 'order': 7},
-    }
+    headers = _class_connectivity_headers()
     return _mark_partial({'headers': headers, 'rows': rows, 'count': total_count}, status)
 
 
@@ -8862,6 +9012,26 @@ def fill_query_results(term_info, force_refresh: bool = False):
                 if result is None:
                     print(f"ERROR: Query function {query['function']} returned None - this indicates a query failure that needs investigation")
                     query['preview_results'] = _pending_preview(query, PREVIEW_PENDING_ERROR)
+                    query['count'] = PREVIEW_COUNT_UNKNOWN
+                    return
+
+                if isinstance(result, dict) and result.get(NOT_COMPUTED_KEY):
+                    # Deliberately not computed (e.g. a class too broad for
+                    # class connectivity). That is a final answer, not a
+                    # pending one: marking it complete lets the term-info
+                    # entry be cached, so the query is not attempted again on
+                    # every visit. The count stays -1 because no number was
+                    # established; the message says why.
+                    headers = result.get('headers') or {}
+                    cols = query.get('preview_columns') or []
+                    if cols:
+                        headers = {c: headers[c] for c in cols if c in headers}
+                    query['preview_results'] = {
+                        'status': PREVIEW_STATUS_COMPLETE,
+                        'message': result[NOT_COMPUTED_KEY].get('message'),
+                        'headers': headers,
+                        'rows': [],
+                    }
                     query['count'] = PREVIEW_COUNT_UNKNOWN
                     return
                 

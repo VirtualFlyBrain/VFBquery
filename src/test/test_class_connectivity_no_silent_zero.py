@@ -67,14 +67,16 @@ def _wire(monkeypatch, *, membership=None, edges=None, missing=(),
             get_subclasses=lambda **kw: [])),
     )
     monkeypatch.setattr(vq, "vc", fake_vc)
+    monkeypatch.setattr(vq, "_count_connectivity_instances",
+                        lambda sf: len(INSTANCES))
     monkeypatch.setattr(vq, "_bulk_fetch_per_instance_connectivity",
-                        lambda ids: (dict(edges), list(missing)))
+                        lambda ids, keep_keys=None: (dict(edges), list(missing)))
     monkeypatch.setattr(vq, "_fetch_connectivity_entries",
                         lambda *a, **k: list(partner_entries))
     monkeypatch.setattr(vq, "_get_partner_class_ancestors",
                         lambda *a, **k: ancestors)
-    monkeypatch.setattr(vq, "_build_partner_instance_class_membership",
-                        lambda ids: dict(partner_membership))
+    monkeypatch.setattr(vq, "_partner_instance_memberships",
+                        lambda ids, classes: dict(partner_membership))
 
 
 # ---------------------------------------------------------------------------
@@ -128,10 +130,20 @@ def test_partner_classes_unresolved_despite_edges_raises(monkeypatch):
         vq._aggregate_class_connectivity(CLASS, "downstream")
 
 
-def test_partner_membership_failure_raises(monkeypatch):
-    _wire(monkeypatch, partner_membership={})
+@pytest.mark.parametrize("reply", [False, RuntimeError("neo4j down")])
+def test_partner_membership_failure_raises(monkeypatch, reply):
+    # The helper itself must raise: an empty map would read as "no partners".
+    monkeypatch.setattr(vq, "vc", types.SimpleNamespace(nc=_NC(reply)))
     with pytest.raises(vq.ConnectivityBackendError):
-        vq._aggregate_class_connectivity(CLASS, "downstream")
+        vq._partner_instance_memberships({"VFB_p"}, {"FBbt_p"})
+    with pytest.raises(vq.ConnectivityBackendError):
+        vq._partner_class_totals({"FBbt_p"})
+
+
+def test_partners_outside_the_partner_classes_are_a_true_zero(monkeypatch):
+    # Membership answered, but no partner instance is in an in-scope class.
+    _wire(monkeypatch, partner_membership={})
+    assert vq._aggregate_class_connectivity(CLASS, "downstream") == []
 
 
 def test_partial_coverage_is_reported_in_status(monkeypatch):

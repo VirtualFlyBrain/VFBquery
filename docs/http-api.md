@@ -367,6 +367,14 @@ Every one of those attaches a top-level **`warnings`** list to the response. The
 warnings from every endpoint. If you are calling the API directly, check for the key — a response
 carrying `warnings` should not be treated as an answer without reading them.
 
+**Class connectivity on a very broad class is not computed.** `DownstreamClassConnectivity` and
+`UpstreamClassConnectivity` aggregate every connected neuron of the class and all its subclasses in
+memory. Above 20,000 connected neurons (setting `VFBQUERY_CLASS_CONNECTIVITY_MAX_INSTANCES`; 0 turns
+the check off) they answer at once with no rows, `count` -1, a `warnings` entry and a `not_computed`
+block giving the number of connected neurons and the limit. `interneuron` (about 470,000) is one;
+`Kenyon cell` (about 17,000) is not. Choose a more specific subclass, or use `/query_connectivity`
+with `group_by_class=true`. In term info the same answer is a complete preview with that message.
+
 `/combine` goes further, because set algebra over a truncated input is not partially right but wrong:
 `require_complete=true` turns truncation into a 409 refusal.
 

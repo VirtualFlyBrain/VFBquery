@@ -95,8 +95,10 @@ def test_blocks_are_ordered_and_paged(served, monkeypatch):
 def test_dataframe_and_empty(served):
     df = vfb_queries.get_upstream_class_connectivity(Q, return_dataframe=True)
     assert len(df) == 2 and set(df["id"]) == {P, N}
-    assert vfb_queries.get_upstream_class_connectivity("FBbt_none", return_dataframe=False) == \
-        {"headers": {}, "rows": [], "count": 0}
+    empty_dict = vfb_queries.get_upstream_class_connectivity("FBbt_none", return_dataframe=False)
+    assert empty_dict["rows"] == [] and empty_dict["count"] == 0
+    # Headers even when empty: the cache rejects a term-info preview without them.
+    assert {"upstream_class", "downstream_class"} <= set(empty_dict["headers"])
     # An empty frame keeps its columns, so a term-info preview selecting its
     # columns from it gets an empty preview (2026-12-15: a KeyError on
     # 'upstream_class' blanked every preview of 191 classes with no inputs).

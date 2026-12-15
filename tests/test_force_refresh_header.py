@@ -265,7 +265,7 @@ def test_the_header_is_not_mistaken_for_an_unknown_query_parameter(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# X-Compute-Budget: a refresh may wait for its own answer
+# A refresh waits for its own answer; X-Compute-Budget sets a finite wait
 # ---------------------------------------------------------------------------
 
 def _slow_request(monkeypatch, headers, params=None):
@@ -297,29 +297,42 @@ def _slow_request(monkeypatch, headers, params=None):
     return run(go())
 
 
-def test_a_slow_refresh_gets_the_computing_503(monkeypatch):
-    """The control: over the budget, a forced request is told the work is still running."""
-    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true"})
+def test_a_slow_ordinary_request_gets_the_computing_503(monkeypatch):
+    """The control: over the service budget, an ordinary request is told the work is still running."""
+    status, body = _slow_request(monkeypatch, {})
     assert status == 503
     assert body["status"] == "computing"
 
 
-def test_a_refresh_can_wait_for_its_answer(monkeypatch):
-    """``X-Compute-Budget: 0`` on a refresh: the same request returns the answer.
+def test_a_refresh_waits_for_its_answer(monkeypatch):
+    """A forced request has no budget: the same request returns the answer.
 
-    The edge stores only the answer, so this is what lets a slow refresh
-    replace the edge copy at all.
+    The edge stores only the answer, so this is what lets a slow refresh replace
+    the edge copy at all, and a forced retry would only start the work again.
     """
-    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
-                                               "X-Compute-Budget": "0"})
+    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true"})
     assert status == 200
     assert body["saw_force_refresh"] is True
 
 
-def test_a_refresh_can_set_a_longer_budget(monkeypatch):
-    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
-                                               "X-Compute-Budget": "5"})
+def test_the_query_parameter_refresh_waits_too(monkeypatch):
+    status, body = _slow_request(monkeypatch, {}, params={"force_refresh": "true"})
     assert status == 200
+
+
+def test_an_edge_scoped_refresh_waits_too(monkeypatch):
+    """Not forced here, but a 503 would leave the edge copy as it was."""
+    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
+                                               "X-Force-Refresh-Scope": "edge"})
+    assert status == 200
+    assert body["saw_force_refresh"] is False
+
+
+def test_a_refresh_can_set_a_finite_budget(monkeypatch):
+    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
+                                               "X-Compute-Budget": "0.2"})
+    assert status == 503
+    assert body["status"] == "computing"
 
 
 def test_an_ordinary_request_cannot_raise_its_budget(monkeypatch):
@@ -329,7 +342,7 @@ def test_an_ordinary_request_cannot_raise_its_budget(monkeypatch):
     assert body["status"] == "computing"
 
 
-def test_a_malformed_budget_is_ignored(monkeypatch):
+def test_a_malformed_budget_leaves_a_refresh_waiting(monkeypatch):
     status, _ = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
                                             "X-Compute-Budget": "forever"})
-    assert status == 503
+    assert status == 200

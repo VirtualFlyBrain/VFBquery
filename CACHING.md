@@ -132,7 +132,6 @@ There are three ways to replace a cached answer. They reach different layers.
 | `X-Force-Refresh: true` to `api.` / `v3-cached.` / `v3.` | whitelisted addresses (the cluster) | the edge entry on the replica that answered, and everything VFBquery holds for the request |
 | `X-Force-Refresh: true` with `X-Force-Refresh-Scope: edge` to `api.` / `v3-cached.` / `v3.` | whitelisted addresses | only the edge entry on the replica that answered, from the answer VFBquery already holds |
 | `X-Force-Refresh: true` or `force_refresh=true` to `vfbquery.` | anyone | everything VFBquery holds; not the edge |
-| the same, with `X-Compute-Budget: 0` | as above | as above, and the request waits for the answer instead of `503 computing` |
 | `force_refresh=True` in Python | anyone; shared entries only with write access | the Solr entry and what it was built from |
 
 ### At the edge: `X-Force-Refresh`
@@ -164,12 +163,12 @@ VFBquery and overwrites its entry, but VFBquery does not treat the request as fo
 caches. Compute once (a plain forced request to one replica), then send the edge-scoped request to the other
 replica and to each other spelling of the URL.
 
-An answer that takes longer than the compute budget (180 s) needs one more header. The forced request comes back
-`503 computing`, which the edge does not store, and asking again with force starts the work again; nginx has no way
-to mark the old entry out of date in the meantime. Send `X-Compute-Budget: 0` with the forced request and VFBquery
-holds the request until the answer is ready (a number is a budget in seconds), so the edge stores the answer from
-that same request. The header is read only beside a refresh signal, and the edge waits up to 6 hours for its
-upstream. If a forced request did time out, wait for the Solr entry to appear, then send the edge-scoped request.
+A forced request waits for its answer however long it takes (the edge waits up to 6 hours for its upstream), so
+the edge stores the answer from that same request and serves the old copy until then. The 180 s compute budget
+does not apply to a refresh: its `503 computing` is not stored by the edge, a forced retry starts the work again,
+and nginx has no way to mark the old entry out of date in the meantime. So send a refresh once and wait for it; a
+tool that moves on early stacks the work up behind it. `X-Compute-Budget: <seconds>` beside the refresh sets a
+finite wait if one is wanted; it is ignored on an ordinary request. An edge-scoped request waits in the same way.
 
 An empty or broken term info at the edge can also be removed instead of refreshed: delete the file
 `/var/cache/nginx/owlery/<last char of md5>/<md5 chars -3..-2>/<md5>`, where `<md5>` is the md5 of the key (for
@@ -231,9 +230,9 @@ each layer is rebuilt from new data:
 4. **VFBquery and the `v3-cached` edge.** `X-Force-Refresh` for the changed terms: their term info, the
    `run_query` types whose results changed, and `UpstreamClassConnectivity` / `DownstreamClassConnectivity` for the
    classes in `class_connectivity_changed.tsv`. Send the quick terms first and the broad classes last, one at a
-   time and with `X-Compute-Budget: 0`; do not retry a `503 computing`. Force each question once, on one replica, a couple of requests at a time,
+   time, and wait for each answer. Force each question once, on one replica, a couple of requests at a time,
    and stop if VFBquery pods restart or requests start failing. Then replace the other copies (replica 1, the other
-   URL spellings clients send, anything that came back `503 computing`) with `X-Force-Refresh-Scope: edge`.
+   URL spellings clients send) with `X-Force-Refresh-Scope: edge`.
 5. **Check publicly.** Compare a sample through `api.virtualflybrain.org` with `vfbquery.virtualflybrain.org` and
    with the graph.
 
@@ -584,7 +583,7 @@ than leaving you to infer a total cache wipe.
 | `VFBQUERY_CACHE_NAMESPACE` | *(empty = production)* | Move all cache reads/writes/deletes into a private id prefix. |
 | `VFBQUERY_CACHE_NAMESPACE_FALLBACK` | `false` | On a namespace miss, read (never write) the production entry. |
 | `VFBQUERY_CACHE_TTL_HOURS` | 2160 (48 when namespaced) | Lifetime of entries written by this process. |
-| `VFBQUERY_COMPUTE_BUDGET` | 180 | How long an HTTP handler waits for a computation before answering `503 status:"computing"`. The computation is **not** cancelled — it keeps running and writes to the cache, so the retry the 503 asks for is the cheap one. Set to `0` to wait indefinitely (the pre-1.22.36 behaviour, minus the cancellation). |
+| `VFBQUERY_COMPUTE_BUDGET` | 180 | How long an HTTP handler waits for a computation before answering `503 status:"computing"`. The computation is **not** cancelled — it keeps running and writes to the cache, so the retry the 503 asks for is the cheap one. Set to `0` to wait indefinitely (the pre-1.22.36 behaviour, minus the cancellation). A request with a refresh signal has no budget unless it sends `X-Compute-Budget`. |
 | `VFBQUERY_SOLR_COMMIT_WITHIN_MS` | 10000 | How soon a write becomes readable (`commitWithin`). |
 | `VFBQUERY_CACHE_TTL` | 300 | Lifetime in seconds of the HTTP service's in-memory result cache. |
 | `VFBQUERY_CACHE_MAX_ENTRIES` | 1000 | Entries the in-memory cache holds. |

@@ -1833,32 +1833,34 @@ async def handle_status(request):
 COMPUTE_BUDGET = float(os.getenv("VFBQUERY_COMPUTE_BUDGET", "180"))
 
 
-#: A refresh may say how long it will wait for its own answer:
-#: ``X-Compute-Budget: <seconds>`` (``0`` = until it is done), read only beside
-#: a refresh signal (``X-Force-Refresh`` or ``force_refresh=true``). A refresh
-#: that gets the 503 has replaced nothing at the edge, which stores only the
-#: answer, and repeating it starts the work again; a refresh that waits gets the
-#: answer in the same request and the edge stores it. Ordinary requests keep the
-#: service budget: their callers and the proxies between give up long before.
+#: A refresh waits for its own answer. A request carrying a refresh signal
+#: (``X-Force-Refresh`` or ``force_refresh=true``) has no compute budget unless
+#: it sets one with ``X-Compute-Budget: <seconds>`` (``0`` = until it is done).
+#: The budget exists so that the retry the 503 asks for is the cheap one, served
+#: from the cache the first request filled. A forced retry is never cheap: it
+#: starts the work again. And a refresh that gets the 503 has replaced nothing at
+#: the edge, which stores only the answer. So a refresh holds its request until
+#: the answer is ready and the edge stores it from that request. Ordinary
+#: requests keep the service budget (their callers and the proxies between give
+#: up long before) and cannot change it.
 _COMPUTE_BUDGET_HEADER = "X-Compute-Budget"
 
 
 def _compute_budget(request):
     """Seconds this request waits for its computation (falsy = indefinitely)."""
-    default = request.app.get("compute_budget", COMPUTE_BUDGET)
-    raw = request.headers.get(_COMPUTE_BUDGET_HEADER)
-    if raw is None:
-        return default
     refresh = (_query_flag(request, "force_refresh")
                or str(request.headers.get(_FORCE_REFRESH_HEADER, "")).strip().lower() in _TRUE_VALUES)
     if not refresh:
-        return default
+        return request.app.get("compute_budget", COMPUTE_BUDGET)
+    raw = request.headers.get(_COMPUTE_BUDGET_HEADER)
+    if raw is None:
+        return 0
     try:
         value = float(str(raw).strip())
     except ValueError:
-        return default
+        return 0
     if value < 0 or value != value:      # negative or NaN
-        return default
+        return 0
     return value
 
 

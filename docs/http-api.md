@@ -87,6 +87,12 @@ layers in one request, at the URL users actually call. Adding `&force_refresh=tr
 the edge cache is keyed on the request URI, so the refreshed response lands in a *different* cache
 entry and the one users hit is never healed.
 
+`X-Force-Refresh-Scope: edge` beside the header narrows it to the edge: the edge still replaces its copy, and this
+service answers from what it already holds instead of recomputing. A request with a refresh signal (the header or
+`force_refresh=true`) waits for its answer however long it takes instead of returning `503` `computing` at the
+service budget, because a forced retry would start the work again. `X-Compute-Budget: <seconds>` beside the refresh
+sets a finite wait; it is ignored on a request that is not a refresh.
+
 From outside the cluster the edge ignores the header and serves its copy (`X-Cache-Status: HIT`). The edge runs two
 replicas with separate caches, and a forced request refreshes only the one that answered. [CACHING.md](../CACHING.md)
 describes every cache layer, the per-replica refresh, and the order to refresh in after a data release.

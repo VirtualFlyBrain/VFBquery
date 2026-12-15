@@ -71,8 +71,10 @@ the VFBquery Service. There are two replicas behind one Service, and each keeps 
   so an answer can outlive several releases unless it is refreshed.
 - **What the origin controls:** the edge ignores `Cache-Control` and `Expires`, from clients and from VFBquery. A
   client sending `Cache-Control: no-cache` still gets the cached copy. VFBquery sets `X-Accel-Expires`, which the
-  edge does honour: an empty result (`count` 0) is never stored, and a result flagged as partial is kept for 600 s
-  (`VFBQUERY_PARTIAL_EDGE_TTL`).
+  edge does honour: an empty `run_query` result (`count` 0) is never stored, a result flagged as partial is kept for
+  600 s (`VFBQUERY_PARTIAL_EDGE_TTL`), and a term info with any query preview still pending is never stored. Before
+  1.22.82 that last case was missing, so a cold term info (previews pending, filled seconds to minutes later) stayed
+  at the edge for its full lifetime.
 
 ### ② The service's in-memory cache
 

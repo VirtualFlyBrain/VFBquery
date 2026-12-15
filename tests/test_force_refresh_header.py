@@ -346,3 +346,48 @@ def test_a_malformed_budget_leaves_a_refresh_waiting(monkeypatch):
     status, _ = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
                                             "X-Compute-Budget": "forever"})
     assert status == 200
+
+
+# ---------------------------------------------------------------------------
+# A term info with pending previews is not kept by the edge
+# ---------------------------------------------------------------------------
+
+def _term_info_headers(monkeypatch, queries):
+    def fake_run_term_info(short_form, force_refresh=False):
+        return {"Name": short_form, "Queries": queries}
+    monkeypatch.setattr(ha_api, "_run_term_info", fake_run_term_info, raising=True)
+
+    async def go():
+        client = TestClient(TestServer(_make_app()))
+        await client.start_server()
+        try:
+            resp = await client.get("/get_term_info", params={"id": "VFB_0001"})
+            await resp.json()
+            return resp.status, resp.headers
+        finally:
+            await client.close()
+    return run(go())
+
+
+_COMPLETE = {"count": 3, "preview_results": {"status": "complete", "rows": [1, 2, 3]}}
+_PENDING = {"count": -1, "preview_results": {"status": "pending", "rows": []}}
+_LEGACY_DONE = {"count": 0, "preview_results": {"rows": []}}
+
+
+def test_a_term_info_with_a_pending_preview_is_not_stored_at_the_edge(monkeypatch):
+    """The edge kept a cold term info's pending previews for 7 days; now it keeps nothing."""
+    status, headers = _term_info_headers(monkeypatch, [_COMPLETE, _PENDING])
+    assert status == 200
+    assert headers.get("X-Accel-Expires") == "0"
+    assert headers.get("Cache-Control") == "no-store"
+
+
+def test_a_complete_term_info_keeps_the_edge_default(monkeypatch):
+    status, headers = _term_info_headers(monkeypatch, [_COMPLETE, _LEGACY_DONE])
+    assert status == 200
+    assert "X-Accel-Expires" not in headers
+
+
+def test_a_term_info_without_queries_keeps_the_edge_default(monkeypatch):
+    status, headers = _term_info_headers(monkeypatch, [])
+    assert "X-Accel-Expires" not in headers

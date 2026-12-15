@@ -97,6 +97,11 @@ def test_dataframe_and_empty(served):
     assert len(df) == 2 and set(df["id"]) == {P, N}
     assert vfb_queries.get_upstream_class_connectivity("FBbt_none", return_dataframe=False) == \
         {"headers": {}, "rows": [], "count": 0}
+    # An empty frame keeps its columns, so a term-info preview selecting its
+    # columns from it gets an empty preview (2026-12-15: a KeyError on
+    # 'upstream_class' blanked every preview of 191 classes with no inputs).
+    empty = vfb_queries.get_upstream_class_connectivity("FBbt_none", return_dataframe=True)
+    assert empty.empty and {"upstream_class", "downstream_class"} <= set(empty.columns)
 
 
 def test_current_switches_runs_and_ignores_an_incomplete_one(tmp_path, monkeypatch):

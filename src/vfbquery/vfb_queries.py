@@ -5363,8 +5363,6 @@ def _class_connectivity_from_table(table, short_form, direction, return_datafram
             # empty answer must get an empty selection, not a KeyError.
             return pd.DataFrame(columns=list(_class_connectivity_headers()))
         return encode_markdown_links(pd.DataFrame(rows), ['upstream_class', 'downstream_class'])
-    if not total:
-        return {'headers': {}, 'rows': [], 'count': 0}
     return {'headers': _class_connectivity_headers(), 'rows': rows, 'count': total}
 
 
@@ -5477,8 +5475,8 @@ def _downstream_class_connectivity_live(short_form: str, return_dataframe=True, 
     rows = _aggregate_class_connectivity(short_form, 'downstream', status=status)
     if not rows:
         if return_dataframe:
-            return pd.DataFrame()
-        return {'headers': {}, 'rows': [], 'count': 0}
+            return pd.DataFrame(columns=list(_class_connectivity_headers()))
+        return {'headers': _class_connectivity_headers(), 'rows': [], 'count': 0}
 
     # Rows arrive grouped by queried (sub)class (input term first) and sorted by
     # pairwise_connections within each group; preserve that order. The partner is
@@ -5541,8 +5539,8 @@ def _upstream_class_connectivity_live(short_form: str, return_dataframe=True, li
     rows = _aggregate_class_connectivity(short_form, 'upstream', status=status)
     if not rows:
         if return_dataframe:
-            return pd.DataFrame()
-        return {'headers': {}, 'rows': [], 'count': 0}
+            return pd.DataFrame(columns=list(_class_connectivity_headers()))
+        return {'headers': _class_connectivity_headers(), 'rows': [], 'count': 0}
 
     # Rows arrive grouped by queried (sub)class (input term first) and sorted by
     # pairwise_connections within each group; preserve that order. The partner is
@@ -9031,6 +9029,15 @@ def fill_query_results(term_info, force_refresh: bool = False):
                 else:
                     # Default to ID descending if no sort specified
                     filtered_result.sort(key=lambda x: x.get('id', ''), reverse=True)
+                if not filtered_headers and query.get('preview_columns'):
+                    # An empty answer often comes without headers ({'headers': {},
+                    # 'rows': [], 'count': 0}). The cache's read check rejects a
+                    # preview with no headers, so a term info holding one was
+                    # written, then re-executed on every read and answered with
+                    # every preview pending (2026-12-15, 191 classes with no
+                    # upstream partners). Name the preview columns instead.
+                    filtered_headers = {col: {'title': col, 'type': 'text', 'order': i}
+                                        for i, col in enumerate(query['preview_columns'])}
                 query['preview_results'] = {'status': PREVIEW_STATUS_COMPLETE,
                                             'headers': filtered_headers,
                                             'rows': filtered_result}

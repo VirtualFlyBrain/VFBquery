@@ -64,3 +64,26 @@ def test_one_failing_preview_leaves_the_others_filled(monkeypatch):
     assert good["count"] == 1 and good["preview_results"]["rows"][0]["id"] == "a"
     assert bad["count"] == -1
     assert bad["preview_results"]["status"] == "pending"
+
+
+def test_an_empty_preview_passes_the_cache_read_check(monkeypatch):
+    """The read check rejects a preview with no headers; an empty answer must still have them.
+
+    Without this a term info with one empty preview was written to the cache,
+    rejected on every read, recomputed through the fast path, and served with
+    every preview pending (2026-12-15).
+    """
+    from vfbquery.solr_result_cache import preview_is_resolved
+
+    def fake_dict(short_form, return_dataframe=False, limit=-1):
+        return {"headers": {}, "rows": [], "count": 0}
+
+    def fake_frame(short_form, return_dataframe=True, limit=-1):
+        return pd.DataFrame()
+
+    _install(monkeypatch, fake_dict=fake_dict, fake_frame=fake_frame)
+    ti = vfb_queries.fill_query_results({"Queries": [_query("fake_dict"), _query("fake_frame")]})
+    for q in ti["Queries"]:
+        assert preview_is_resolved(q)
+        assert q["preview_results"]["headers"], q["function"]
+        assert set(q["preview_results"]["headers"]) == {"id", "label"}

@@ -5359,7 +5359,9 @@ def _class_connectivity_from_table(table, short_form, direction, return_datafram
     rows = _format_class_connectivity_rows(rows, partner_key=partner_key, query_key=query_key)
     if return_dataframe:
         if not rows:
-            return pd.DataFrame()
+            # Keep the columns: a caller selecting its preview columns from an
+            # empty answer must get an empty selection, not a KeyError.
+            return pd.DataFrame(columns=list(_class_connectivity_headers()))
         return encode_markdown_links(pd.DataFrame(rows), ['upstream_class', 'downstream_class'])
     if not total:
         return {'headers': {}, 'rows': [], 'count': 0}
@@ -8921,7 +8923,8 @@ def fill_query_results(term_info, force_refresh: bool = False):
                         
                     if 'headers' in result:
                         if 'preview_columns' in query.keys() and len(query['preview_columns']) > 0:
-                            filtered_headers = {col: result['headers'][col] for col in query['preview_columns']}
+                            filtered_headers = {col: result['headers'][col] for col in query['preview_columns']
+                                                if col in result['headers']}
                         else:
                             filtered_headers = result['headers']
                 elif isinstance(result, dict) and 'data' in result:
@@ -8935,7 +8938,8 @@ def fill_query_results(term_info, force_refresh: bool = False):
                         
                     if 'headers' in result:
                         if 'preview_columns' in query.keys() and len(query['preview_columns']) > 0:
-                            filtered_headers = {col: result['headers'][col] for col in query['preview_columns']}
+                            filtered_headers = {col: result['headers'][col] for col in query['preview_columns']
+                                                if col in result['headers']}
                         else:
                             filtered_headers = result['headers']
                 elif isinstance(result, list) and all(isinstance(item, dict) for item in result):
@@ -8946,7 +8950,11 @@ def fill_query_results(term_info, force_refresh: bool = False):
                             filtered_item = item
                         filtered_result.append(filtered_item)
                 elif isinstance(result, pd.DataFrame):
-                    filtered_result = safe_to_dict(result[query['preview_columns']])
+                    # reindex, not [], so an empty answer without the preview
+                    # columns gives an empty preview instead of a KeyError
+                    # that blanked every preview of the term (2026-12-15).
+                    filtered_result = ([] if result.empty
+                                       else safe_to_dict(result.reindex(columns=query['preview_columns'])))
                 else:
                     print(f"Unsupported result format for filtering columns in {query['function']}")
                 
@@ -9040,7 +9048,15 @@ def fill_query_results(term_info, force_refresh: bool = False):
             print("Preview key not found or preview is 0")
 
     for query in term_info['Queries']:
-        process_query(query)
+        try:
+            process_query(query)
+        except Exception as e:
+            # One preview failing must not take the others with it: the caller
+            # used to catch this for the whole term and blank every preview,
+            # which also kept the term out of the cache.
+            print(f"Error filling preview for {query.get('function')}: {e}")
+            query['preview_results'] = _pending_preview(query, PREVIEW_PENDING_ERROR)
+            query['count'] = PREVIEW_COUNT_UNKNOWN
 
     return term_info
 

@@ -87,6 +87,10 @@ layers in one request, at the URL users actually call. Adding `&force_refresh=tr
 the edge cache is keyed on the request URI, so the refreshed response lands in a *different* cache
 entry and the one users hit is never healed.
 
+From outside the cluster the edge ignores the header and serves its copy (`X-Cache-Status: HIT`). The edge runs two
+replicas with separate caches, and a forced request refreshes only the one that answered. [CACHING.md](../CACHING.md)
+describes every cache layer, the per-replica refresh, and the order to refresh in after a data release.
+
 ## `/run_query`
 
 ```

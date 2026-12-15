@@ -1049,7 +1049,8 @@ async def handle_get_term_info(request):
             warnings.append(warn)
 
     def finish(result):
-        return web.json_response(_with_warnings(result, warnings))
+        return web.json_response(_with_warnings(result, warnings),
+                                 headers=_term_info_edge_headers(result))
 
     rcache = request.app["result_cache"]
     coalescer = request.app["coalescer"]
@@ -1551,6 +1552,29 @@ def _edge_cache_headers(result):
     if _result_is_empty(result):
         return {"X-Accel-Expires": "0", "Cache-Control": "no-store"}
     return {}
+
+
+def _term_info_edge_headers(result):
+    """Headers telling the v3-cached edge not to keep a term info with pending previews.
+
+    A cold ``get_term_info`` answers at once with every query preview pending
+    (``count`` -1) and fills them in the background, so the same URL is complete
+    seconds to minutes later. ``_edge_cache_headers`` only ever ran on
+    ``/run_query``, so the edge kept that pending answer for its full lifetime
+    (7 days fresh, then served stale) and nothing replaced it. ``X-Accel-Expires:
+    0`` stops the edge storing it: a miss is not stored and the next visitor asks
+    again (answered from the in-memory cache, then from the complete entry), and
+    a refresh or background update leaves the copy the edge already has.
+    """
+    from .solr_result_cache import preview_is_resolved
+    if not isinstance(result, dict):
+        return {}
+    queries = result.get("Queries")
+    if not isinstance(queries, list):
+        return {}
+    if all(preview_is_resolved(q) for q in queries if isinstance(q, dict)):
+        return {}
+    return {"X-Accel-Expires": "0", "Cache-Control": "no-store"}
 
 
 def _page_out(result, func_name, offset=0, page_size=None):

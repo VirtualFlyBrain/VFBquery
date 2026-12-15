@@ -76,6 +76,8 @@ explains it in a sentence. Both are optional and their **absence means complete*
 cached before they existed carry neither; the fallback rule is `count >= 0`. A `complete` preview can
 also carry `count: -1`, in the one case where `-1` means "many": the rows are final, but the exact
 total exceeded the counting cap. Ask again shortly and a pending preview is usually filled in.
+A response with a pending preview carries `Cache-Control: no-store` (and `X-Accel-Expires: 0` for the edge cache),
+so asking again through `api.virtualflybrain.org` reaches the service rather than a stored copy of the pending answer.
 
 ### `X-Force-Refresh`
 

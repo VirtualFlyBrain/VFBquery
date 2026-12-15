@@ -49,6 +49,26 @@ def gen_short_form(iri: str) -> str:
     return re.split('/|#', iri)[-1]
 
 
+
+def _force_refresh_headers():
+    """``X-Force-Refresh`` for the Owlery edge cache, inside a forced query.
+
+    Owlery is reached through the owl edge cache (owl_cache, 7-day lifetime).
+    A query called with ``force_refresh=True`` recomputes its own result, but
+    without this header it recomputed it from whatever the edge cache still
+    held, then stored that for three months in VFBquery's own caches: after a
+    release, answers built from the previous release's reasoner could outlive
+    the release by months. The edge cache honours the header only from
+    trusted addresses (the cluster's pod network), so elsewhere it is ignored.
+    """
+    try:
+        from .solr_result_cache import force_fresh_active
+        if force_fresh_active():
+            return {'X-Force-Refresh': 'true'}
+    except Exception:
+        pass
+    return {}
+
 class OwleryClient:
     """
     Simple client for Owlery OWL reasoning service.
@@ -130,6 +150,7 @@ class OwleryClient:
             response = session.get(
                 f"{self.owlery_endpoint}/subclasses",
                 params=params,
+                headers=_force_refresh_headers(),
                 timeout=timeout
             )
             
@@ -248,6 +269,7 @@ class OwleryClient:
             response = session.get(
                 f"{self.owlery_endpoint}/instances",
                 params=params,
+                headers=_force_refresh_headers(),
                 timeout=2400
             )
             

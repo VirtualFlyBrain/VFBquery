@@ -1054,7 +1054,7 @@ async def handle_get_term_info(request):
     rcache = request.app["result_cache"]
     coalescer = request.app["coalescer"]
     key = f"term_info:{short_form}"
-    budget = request.app.get("compute_budget", COMPUTE_BUDGET)
+    budget = _compute_budget(request)
 
     # ---- L1: in-memory result cache ----
     # force_refresh=true skips the cache read AND drops any stale entry so the
@@ -1688,7 +1688,7 @@ async def handle_run_query(request):
             log.info("run_query id=%s query_type=%s — cache hit", short_form, query_type)
             return finish(cached)
 
-    budget = request.app.get("compute_budget", COMPUTE_BUDGET)
+    budget = _compute_budget(request)
 
     # ---- Coalescing: piggyback on identical in-flight query ----
     fut, is_owner = await coalescer.get_or_create(key)
@@ -1831,6 +1831,35 @@ async def handle_status(request):
 #: and leaving the work running. See :func:`_dispatch_to_pool`. Set to 0 to
 #: disable the budget and wait indefinitely (the pre-1.22.36 behaviour).
 COMPUTE_BUDGET = float(os.getenv("VFBQUERY_COMPUTE_BUDGET", "180"))
+
+
+#: A refresh may say how long it will wait for its own answer:
+#: ``X-Compute-Budget: <seconds>`` (``0`` = until it is done), read only beside
+#: a refresh signal (``X-Force-Refresh`` or ``force_refresh=true``). A refresh
+#: that gets the 503 has replaced nothing at the edge, which stores only the
+#: answer, and repeating it starts the work again; a refresh that waits gets the
+#: answer in the same request and the edge stores it. Ordinary requests keep the
+#: service budget: their callers and the proxies between give up long before.
+_COMPUTE_BUDGET_HEADER = "X-Compute-Budget"
+
+
+def _compute_budget(request):
+    """Seconds this request waits for its computation (falsy = indefinitely)."""
+    default = request.app.get("compute_budget", COMPUTE_BUDGET)
+    raw = request.headers.get(_COMPUTE_BUDGET_HEADER)
+    if raw is None:
+        return default
+    refresh = (_query_flag(request, "force_refresh")
+               or str(request.headers.get(_FORCE_REFRESH_HEADER, "")).strip().lower() in _TRUE_VALUES)
+    if not refresh:
+        return default
+    try:
+        value = float(str(raw).strip())
+    except ValueError:
+        return default
+    if value < 0 or value != value:      # negative or NaN
+        return default
+    return value
 
 
 def _computing_response(cache_key, budget, retry_after="30"):
@@ -1990,7 +2019,7 @@ async def _dispatch_to_pool(request, cache_key, worker_fn, *args, post_fn=None,
     if cached is not None:
         return finish(cached)
 
-    budget = request.app.get("compute_budget", COMPUTE_BUDGET)
+    budget = _compute_budget(request)
 
     fut, is_owner = await coalescer.get_or_create(cache_key)
     if not is_owner:

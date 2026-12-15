@@ -262,3 +262,74 @@ def test_the_header_is_not_mistaken_for_an_unknown_query_parameter(monkeypatch):
             await client.close()
 
     assert "warnings" not in run(go())
+
+
+# ---------------------------------------------------------------------------
+# X-Compute-Budget: a refresh may wait for its own answer
+# ---------------------------------------------------------------------------
+
+def _slow_request(monkeypatch, headers, params=None):
+    """One request for an answer that takes longer than the service budget (0.2 s)."""
+    import time as _time
+
+    def slow_run_term_info(short_form, force_refresh=False):
+        _time.sleep(0.8)
+        return {"Name": short_form, "saw_force_refresh": force_refresh}
+
+    monkeypatch.setattr(ha_api, "_run_term_info", slow_run_term_info, raising=True)
+
+    async def go():
+        app = _make_app()
+
+        async def set_budget(app):
+            app["compute_budget"] = 0.2
+        app.on_startup.append(set_budget)
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            resp = await client.get("/get_term_info",
+                                    params=dict({"id": "VFB_0001"}, **(params or {})),
+                                    headers=headers)
+            return resp.status, await resp.json()
+        finally:
+            await asyncio.sleep(1.0)      # let the detached computation finish
+            await client.close()
+    return run(go())
+
+
+def test_a_slow_refresh_gets_the_computing_503(monkeypatch):
+    """The control: over the budget, a forced request is told the work is still running."""
+    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true"})
+    assert status == 503
+    assert body["status"] == "computing"
+
+
+def test_a_refresh_can_wait_for_its_answer(monkeypatch):
+    """``X-Compute-Budget: 0`` on a refresh: the same request returns the answer.
+
+    The edge stores only the answer, so this is what lets a slow refresh
+    replace the edge copy at all.
+    """
+    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
+                                               "X-Compute-Budget": "0"})
+    assert status == 200
+    assert body["saw_force_refresh"] is True
+
+
+def test_a_refresh_can_set_a_longer_budget(monkeypatch):
+    status, body = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
+                                               "X-Compute-Budget": "5"})
+    assert status == 200
+
+
+def test_an_ordinary_request_cannot_raise_its_budget(monkeypatch):
+    """Without a refresh signal the header is ignored and the service budget applies."""
+    status, body = _slow_request(monkeypatch, {"X-Compute-Budget": "0"})
+    assert status == 503
+    assert body["status"] == "computing"
+
+
+def test_a_malformed_budget_is_ignored(monkeypatch):
+    status, _ = _slow_request(monkeypatch, {"X-Force-Refresh": "true",
+                                            "X-Compute-Budget": "forever"})
+    assert status == 503

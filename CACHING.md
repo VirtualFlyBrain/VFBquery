@@ -132,6 +132,7 @@ There are three ways to replace a cached answer. They reach different layers.
 | `X-Force-Refresh: true` to `api.` / `v3-cached.` / `v3.` | whitelisted addresses (the cluster) | the edge entry on the replica that answered, and everything VFBquery holds for the request |
 | `X-Force-Refresh: true` with `X-Force-Refresh-Scope: edge` to `api.` / `v3-cached.` / `v3.` | whitelisted addresses | only the edge entry on the replica that answered, from the answer VFBquery already holds |
 | `X-Force-Refresh: true` or `force_refresh=true` to `vfbquery.` | anyone | everything VFBquery holds; not the edge |
+| the same, with `X-Compute-Budget: 0` | as above | as above, and the request waits for the answer instead of `503 computing` |
 | `force_refresh=True` in Python | anyone; shared entries only with write access | the Solr entry and what it was built from |
 
 ### At the edge: `X-Force-Refresh`
@@ -161,10 +162,14 @@ two-replica refresh computes twice.
 To avoid that, add `X-Force-Refresh-Scope: edge`. The edge reads only `X-Force-Refresh`, so it still fetches from
 VFBquery and overwrites its entry, but VFBquery does not treat the request as forced and answers from its own
 caches. Compute once (a plain forced request to one replica), then send the edge-scoped request to the other
-replica and to each other spelling of the URL. It is also the only way to get an answer that takes longer than the
-compute budget (180 s) into the edge: the forced request comes back `503 computing`, which the edge does not store,
-and asking again with force starts the work again. Wait for the Solr entry to appear, then send the edge-scoped
-request.
+replica and to each other spelling of the URL.
+
+An answer that takes longer than the compute budget (180 s) needs one more header. The forced request comes back
+`503 computing`, which the edge does not store, and asking again with force starts the work again; nginx has no way
+to mark the old entry out of date in the meantime. Send `X-Compute-Budget: 0` with the forced request and VFBquery
+holds the request until the answer is ready (a number is a budget in seconds), so the edge stores the answer from
+that same request. The header is read only beside a refresh signal, and the edge waits up to 6 hours for its
+upstream. If a forced request did time out, wait for the Solr entry to appear, then send the edge-scoped request.
 
 An empty or broken term info at the edge can also be removed instead of refreshed: delete the file
 `/var/cache/nginx/owlery/<last char of md5>/<md5 chars -3..-2>/<md5>`, where `<md5>` is the md5 of the key (for
@@ -226,7 +231,7 @@ each layer is rebuilt from new data:
 4. **VFBquery and the `v3-cached` edge.** `X-Force-Refresh` for the changed terms: their term info, the
    `run_query` types whose results changed, and `UpstreamClassConnectivity` / `DownstreamClassConnectivity` for the
    classes in `class_connectivity_changed.tsv`. Send the quick terms first and the broad classes last, one at a
-   time; do not retry a `503 computing`. Force each question once, on one replica, a couple of requests at a time,
+   time and with `X-Compute-Budget: 0`; do not retry a `503 computing`. Force each question once, on one replica, a couple of requests at a time,
    and stop if VFBquery pods restart or requests start failing. Then replace the other copies (replica 1, the other
    URL spellings clients send, anything that came back `503 computing`) with `X-Force-Refresh-Scope: edge`.
 5. **Check publicly.** Compare a sample through `api.virtualflybrain.org` with `vfbquery.virtualflybrain.org` and

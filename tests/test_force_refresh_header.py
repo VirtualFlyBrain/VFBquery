@@ -126,6 +126,40 @@ def test_the_header_alone_refreshes(monkeypatch):
     assert second["run"] == 2
 
 
+def test_edge_scope_leaves_this_service_alone(monkeypatch):
+    """``X-Force-Refresh-Scope: edge``: the edge replaces its copy, this service does not recompute.
+
+    The edge reads only ``X-Force-Refresh`` and bypasses its cache; what it then
+    stores is whatever this service answers. With the scope header that is the
+    answer already held here, so an edge copy can be replaced without a second
+    recompute (another replica, another URL spelling, or an answer that took
+    longer than the compute budget the first time).
+    """
+    runs = _stub_worker(monkeypatch)
+    _, second = _drive(headers_second={"X-Force-Refresh": "true",
+                                       "X-Force-Refresh-Scope": "Edge"})
+    assert len(runs) == 1
+    assert second["run"] == 1
+
+
+def test_any_other_scope_still_refreshes(monkeypatch):
+    """Only ``edge`` narrows the header; an unknown scope must not disarm a refresh."""
+    runs = _stub_worker(monkeypatch)
+    _, second = _drive(headers_second={"X-Force-Refresh": "true",
+                                       "X-Force-Refresh-Scope": "all"})
+    assert len(runs) == 2
+    assert second["run"] == 2
+
+
+def test_edge_scope_does_not_disarm_the_query_parameter(monkeypatch):
+    """``force_refresh=true`` in the URL is addressed to this service and still refreshes."""
+    runs = _stub_worker(monkeypatch)
+    _, second = _drive(params_second={"force_refresh": "true"},
+                       headers_second={"X-Force-Refresh-Scope": "edge"})
+    assert len(runs) == 2
+    assert second["run"] == 2
+
+
 def test_the_header_is_propagated_down_to_the_solr_cache(monkeypatch):
     """Dropping the L1 entry is only half a refresh.
 

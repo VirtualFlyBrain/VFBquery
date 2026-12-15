@@ -1267,16 +1267,30 @@ def _query_flag(request, name, default=False):
 #: request refreshes both layers, at the URL users actually call.
 _FORCE_REFRESH_HEADER = "X-Force-Refresh"
 
+#: ``X-Force-Refresh-Scope: edge`` beside the refresh header means "replace the
+#: edge copy with the answer this service already holds". The edge reads only
+#: ``X-Force-Refresh``, so it still bypasses and overwrites its slot; this
+#: service answers from its caches instead of recomputing. Without it the only
+#: request that replaces an edge copy is one that recomputes here, so an answer
+#: slower than the compute budget (a 503 ``computing``, which the edge does not
+#: store) could never reach the edge, and each further edge replica or URL
+#: spelling of the same question cost a full recompute.
+_FORCE_REFRESH_SCOPE_HEADER = "X-Force-Refresh-Scope"
+
 
 def _force_refresh_requested(request):
-    """True when this request asks for a refresh, by query param or header.
+    """True when this request asks this service for a refresh, by query param or header.
 
-    Either spelling is sufficient; neither overrides the other.
+    Either spelling is sufficient; neither overrides the other. The header is
+    not a request to this service when its scope is ``edge``.
     """
     if _query_flag(request, "force_refresh"):
         return True
     raw = request.headers.get(_FORCE_REFRESH_HEADER)
     if raw is None:
+        return False
+    scope = request.headers.get(_FORCE_REFRESH_SCOPE_HEADER)
+    if scope is not None and str(scope).strip().lower() == "edge":
         return False
     return str(raw).strip().lower() in _TRUE_VALUES
 

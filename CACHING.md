@@ -79,7 +79,8 @@ the VFBquery Service. There are two replicas behind one Service, and each keeps 
 ### ② The service's in-memory cache
 
 Each VFBquery pod (two replicas, 20 worker processes each) keeps recent results in memory: 300 s
-(`VFBQUERY_CACHE_TTL`), at most 1,000 entries (`VFBQUERY_CACHE_MAX_ENTRIES`) and 100,000 rows
+(`VFBQUERY_CACHE_TTL`; a term info with previews still pending only 15 s, `VFBQUERY_PENDING_TERM_INFO_TTL`, because
+the background fill cannot replace the in-memory copy when it finishes), at most 1,000 entries (`VFBQUERY_CACHE_MAX_ENTRIES`) and 100,000 rows
 (`VFBQUERY_CACHE_MAX_ROWS`). Identical requests that arrive while one is computing wait for that one instead of
 starting their own (coalescing). `/status` reports the hit, eviction and coalescing counts.
 
@@ -588,6 +589,7 @@ than leaving you to infer a total cache wipe.
 | `VFBQUERY_COMPUTE_BUDGET` | 180 | How long an HTTP handler waits for a computation before answering `503 status:"computing"`. The computation is **not** cancelled — it keeps running and writes to the cache, so the retry the 503 asks for is the cheap one. Set to `0` to wait indefinitely (the pre-1.22.36 behaviour, minus the cancellation). A request with a refresh signal has no budget unless it sends `X-Compute-Budget`. |
 | `VFBQUERY_SOLR_COMMIT_WITHIN_MS` | 10000 | How soon a write becomes readable (`commitWithin`). |
 | `VFBQUERY_CACHE_TTL` | 300 | Lifetime in seconds of the HTTP service's in-memory result cache. |
+| `VFBQUERY_PENDING_TERM_INFO_TTL` | 15 | In-memory lifetime of a term info whose previews are still pending. |
 | `VFBQUERY_CACHE_MAX_ENTRIES` | 1000 | Entries the in-memory cache holds. |
 | `VFBQUERY_CACHE_MAX_ROWS` | 100000 | Rows the in-memory cache holds, across all entries. |
 | `VFBQUERY_RESULT_ROW_CAP` | 25000 | Page size of a `run_query` request without `limit` (`0` disables). |

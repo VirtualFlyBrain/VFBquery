@@ -391,3 +391,65 @@ def test_a_complete_term_info_keeps_the_edge_default(monkeypatch):
 def test_a_term_info_without_queries_keeps_the_edge_default(monkeypatch):
     status, headers = _term_info_headers(monkeypatch, [])
     assert "X-Accel-Expires" not in headers
+
+
+# ---------------------------------------------------------------------------
+# A term info with pending previews is kept in memory only briefly
+# ---------------------------------------------------------------------------
+
+def test_the_cache_honours_a_per_entry_ttl(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(ha_api.time, "monotonic", lambda: clock[0])
+    c = ha_api.ResultCache(ttl_seconds=300)
+    c.put("short", {"x": 1}, ttl=15)
+    c.put("long", {"x": 2})
+    clock[0] += 16
+    assert c.get("short") is None
+    assert c.get("long") == {"x": 2}
+    clock[0] += 300
+    assert c.evict_expired() == 1
+    assert c.size == 0
+
+
+def test_a_pending_term_info_gets_the_short_memory_ttl():
+    pending = {"Queries": [_COMPLETE, _PENDING]}
+    complete = {"Queries": [_COMPLETE, _LEGACY_DONE]}
+    assert ha_api._memory_ttl("term_info:VFB_0001", pending) == ha_api.PENDING_TERM_INFO_MEMORY_TTL == 15
+    assert ha_api._memory_ttl("term_info:VFB_0001", complete) is None
+    # Only term info: other keys keep the default whatever their shape.
+    assert ha_api._memory_ttl("run_query:VFB_0001:X:0:0", pending) is None
+
+
+def test_a_pending_term_info_is_recomputed_after_the_short_ttl(monkeypatch):
+    """The fill finishes in a worker and cannot replace the in-memory copy, so the copy must expire soon.
+
+    At the full TTL a pod served "pending" for up to five minutes after the
+    complete answer was in Solr (2026-12-15).
+    """
+    clock = [1000.0]
+    monkeypatch.setattr(ha_api.time, "monotonic", lambda: clock[0])
+    answers = [{"Name": "x", "Queries": [_COMPLETE, _PENDING]},
+               {"Name": "x", "Queries": [_COMPLETE, _COMPLETE]}]
+    runs = []
+
+    def fake_run_term_info(short_form, force_refresh=False):
+        runs.append(short_form)
+        return answers[min(len(runs), len(answers)) - 1]
+    monkeypatch.setattr(ha_api, "_run_term_info", fake_run_term_info, raising=True)
+
+    async def go():
+        client = TestClient(TestServer(_make_app()))
+        await client.start_server()
+        try:
+            first = await (await client.get("/get_term_info", params={"id": "VFB_0001"})).json()
+            clock[0] += 5
+            again = await (await client.get("/get_term_info", params={"id": "VFB_0001"})).json()
+            clock[0] += 11            # 16 s after the pending answer was stored
+            later = await (await client.get("/get_term_info", params={"id": "VFB_0001"})).json()
+            return first, again, later
+        finally:
+            await client.close()
+    first, again, later = run(go())
+    assert len(runs) == 2                       # the burst shared one answer; then it expired
+    assert again == first
+    assert later["Queries"][1]["preview_results"]["status"] == "complete"

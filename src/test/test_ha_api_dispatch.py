@@ -208,7 +208,7 @@ class _Cache:
     def get(self, key):
         return self.store.get(key)
 
-    def put(self, key, value):
+    def put(self, key, value, ttl=None):
         self.store[key] = value
 
     def invalidate(self, key):

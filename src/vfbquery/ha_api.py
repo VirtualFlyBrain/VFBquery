@@ -180,7 +180,8 @@ class ResultCache:
                  max_entries: int = None, max_rows: int = None):
         # OrderedDict, not dict: eviction needs "least recently *used*", and a
         # plain dict can only give least recently *inserted*.
-        self._store = collections.OrderedDict()   # key -> (result, ts, weight)
+        # key -> (result, ts, weight, ttl); ttl is per entry (see put)
+        self._store = collections.OrderedDict()
         self._ttl = ttl_seconds
         self._max_entries = (CACHE_MAX_ENTRIES if max_entries is None
                              else max_entries)
@@ -222,18 +223,20 @@ class ResultCache:
         entry = self._store.get(key)
         if entry is None:
             return None
-        result, ts, weight = entry
-        if time.monotonic() - ts > self._ttl:
+        result, ts, weight, ttl = entry
+        if time.monotonic() - ts > ttl:
             self._drop(key)
             return None
         self._store.move_to_end(key)
         self._hits += 1
         return result
 
-    def put(self, key: str, result):
+    def put(self, key: str, result, ttl=None):
+        """Store *result*; *ttl* (seconds) overrides the cache's default for this entry."""
         self._drop(key)                 # replacing: don't double-count its rows
         weight = self._weight(result)
-        self._store[key] = (result, time.monotonic(), weight)
+        self._store[key] = (result, time.monotonic(), weight,
+                            self._ttl if ttl is None else ttl)
         self._rows += weight
         self._evict_to_fit()
 
@@ -269,8 +272,8 @@ class ResultCache:
 
     def evict_expired(self):
         now = time.monotonic()
-        expired = [k for k, (_, ts, _w) in self._store.items()
-                   if now - ts > self._ttl]
+        expired = [k for k, (_, ts, _w, ttl) in self._store.items()
+                   if now - ts > ttl]
         for k in expired:
             self._drop(k)
         return len(expired)
@@ -1554,6 +1557,17 @@ def _edge_cache_headers(result):
     return {}
 
 
+def _term_info_is_pending(result):
+    """True when a term info has at least one query preview that is not resolved yet."""
+    from .solr_result_cache import preview_is_resolved
+    if not isinstance(result, dict):
+        return False
+    queries = result.get("Queries")
+    if not isinstance(queries, list):
+        return False
+    return not all(preview_is_resolved(q) for q in queries if isinstance(q, dict))
+
+
 def _term_info_edge_headers(result):
     """Headers telling the v3-cached edge not to keep a term info with pending previews.
 
@@ -1566,15 +1580,26 @@ def _term_info_edge_headers(result):
     again (answered from the in-memory cache, then from the complete entry), and
     a refresh or background update leaves the copy the edge already has.
     """
-    from .solr_result_cache import preview_is_resolved
-    if not isinstance(result, dict):
-        return {}
-    queries = result.get("Queries")
-    if not isinstance(queries, list):
-        return {}
-    if all(preview_is_resolved(q) for q in queries if isinstance(q, dict)):
-        return {}
-    return {"X-Accel-Expires": "0", "Cache-Control": "no-store"}
+    if _term_info_is_pending(result):
+        return {"X-Accel-Expires": "0", "Cache-Control": "no-store"}
+    return {}
+
+
+#: How long the in-memory cache keeps a term info whose previews are pending.
+#: The background fill runs in a worker process and cannot replace the
+#: in-memory copy when it finishes, so at the full cache TTL (300 s) a pod went
+#: on serving "pending" for up to five minutes after the complete answer was in
+#: Solr, and an edge-only refresh in that window copied the pending answer. A
+#: few seconds still lets a burst of identical requests (a page loading, a
+#: crawler) share one answer.
+PENDING_TERM_INFO_MEMORY_TTL = _int_env("VFBQUERY_PENDING_TERM_INFO_TTL", 15)
+
+
+def _memory_ttl(cache_key, result):
+    """Per-entry in-memory TTL for *result*, or None for the cache default."""
+    if str(cache_key).startswith("term_info:") and _term_info_is_pending(result):
+        return PENDING_TERM_INFO_MEMORY_TTL
+    return None
 
 
 def _page_out(result, func_name, offset=0, page_size=None):
@@ -1975,7 +2000,7 @@ def _spawn_compute(app, coalescer, tracker, fut, cache_key, worker_fn, args,
                 loop = asyncio.get_event_loop()
                 result = await loop.run_in_executor(pool, worker_fn, *args)
             result = store(result) if store is not None else _cap_result_rows(result)
-            rcache.put(cache_key, result)
+            rcache.put(cache_key, result, ttl=_memory_ttl(cache_key, result))
             await coalescer.remove(cache_key)
             if not fut.done():
                 fut.set_result(result)
